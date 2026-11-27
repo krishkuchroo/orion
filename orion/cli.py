@@ -86,7 +86,47 @@ def _load_lm_model(path: str):
     return lm_model.load(path)
 
 
+def _write_run_json(run_dir: str, info: dict) -> None:
+    """Rewrite `<run_dir>/run.json` (the run's own record: scan_id, repo, engine, status). Best-effort,
+    like the progress log: a full disk must not take the scan down with it."""
+    try:
+        tmp = Path(run_dir) / "run.json.tmp"
+        tmp.write_text(json.dumps(info, indent=2, default=str))
+        tmp.replace(Path(run_dir) / "run.json")
+    except OSError:
+        pass
+
+
 def _run_scan(args: argparse.Namespace) -> int:
+    """`orion scan`, plus the run record: once the run dir exists, `run.json` says `running`, and on
+    the way out `complete` or `failed` (with the error). The pipeline itself is `_scan_pipeline`."""
+    info: dict = {}
+
+    def on_run_dir(scan_id: str, run_dir: str) -> None:
+        info.update(run_dir=run_dir, scan_id=scan_id,
+                    repo=str(Path(args.repo).resolve()) if args.repo else None,
+                    engine=getattr(args, "engine", "claude"), language=args.language,
+                    status="running", started=_now(), finished=None)
+        _write_run_json(run_dir, info)
+
+    def finish(status: str, error: str | None = None) -> None:
+        if not info:
+            return   # refused before a run dir existed (usage error): nothing to record
+        info.update(status=status, finished=_now())
+        if error:
+            info["error"] = error
+        _write_run_json(info["run_dir"], info)
+
+    try:
+        rc = _scan_pipeline(args, on_run_dir)
+    except BaseException as exc:  # noqa: BLE001 -- record, then re-raise unchanged
+        finish("failed", f"{exc.__class__.__name__}: {exc}")
+        raise
+    finish("complete" if rc == 0 else "failed", None if rc == 0 else f"exit code {rc}")
+    return rc
+
+
+def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
     # Cheap arg validation BEFORE the heavy lazy imports below, so a typo'd path fails instantly
     # instead of after loading the embedding model / Neo4j driver.
     if not args.scan_id and not args.repo:
@@ -139,7 +179,13 @@ def _run_scan(args: argparse.Namespace) -> int:
     # the profile name); the claude path calls scan_id_for exactly as before.
     scan_id_kwargs = {"profile": lm_profile} if lm_profile is not None else {}
     scan_id = args.scan_id or graph_build.scan_id_for(args.repo, **scan_id_kwargs)
-    run_dir = _run_dir(scan_id)
+    if getattr(args, "run_dir", None):
+        # The caller (the UI) picked the directory so it can follow the log from the first event.
+        Path(args.run_dir).mkdir(parents=True, exist_ok=True)
+        run_dir = str(args.run_dir)
+    else:
+        run_dir = _run_dir(scan_id)
+    on_run_dir(scan_id, run_dir)
 
     # In --watch mode the foreground `tail` is the one rendering progress (reading the same
     # JSONL), so the background pipeline's own logger stays quiet to avoid printing every event
@@ -298,6 +344,8 @@ def _run_scan(args: argparse.Namespace) -> int:
     print("\n" + "=" * 70)
     print(text)
 
+    # The run dir always keeps its own verdicts, so a finished run can be reopened (and replayed).
+    write_verdicts_json(Path(run_dir) / "verdicts.json", verdicts)
     if args.json:
         n = write_verdicts_json(args.json, verdicts)
         print(f"\nwrote {n} verdicts to {args.json}")
@@ -336,6 +384,17 @@ def _build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--model", dest="lm_model", metavar="PATH",
                       help="path to the Orion-LM model (engine=lm)")
 
+    scan.add_argument("--run-dir", dest="run_dir", metavar="DIR",
+                      help="write this run's progress.jsonl / run.json / verdicts.json into DIR "
+                           "(default: .orion/runs/<scan_id>/<timestamp>)")
+
+    ui = sub.add_parser("ui", help="start the local web UI (FastAPI, localhost)")
+    ui.add_argument("--port", type=int, default=7700)
+    ui.add_argument("--host", default="127.0.0.1", help="bind address (default: localhost only)")
+    ui.add_argument("--models", default="models", metavar="DIR",
+                    help="directory holding orion-lm (scan engine) and orion-lm-base (chat)")
+    ui.add_argument("--no-open", dest="no_open", action="store_true", help="do not open a browser tab")
+
     re_ = sub.add_parser("reanalyze",
                          help="recompute a scan's CandidateFlows from the graph in Neo4j (no Joern)")
     re_.add_argument("--scan-id", dest="scan_id", required=True)
@@ -364,6 +423,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "scan":
         return _run_scan(args)
+    if args.cmd == "ui":
+        from .ui import server   # lazy: FastAPI is an optional extra (`pip install -e ".[ui]"`)
+        return server.main(args)
     if args.cmd == "index-exploits":
         return _run_index_exploits(args)
     if args.cmd == "gc":
