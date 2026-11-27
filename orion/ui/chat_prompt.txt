@@ -16,6 +16,9 @@ HOW TO WORK
   Example — every call site of a function named handle:
     MATCH (c:CpgCall {scan_id:$scan_id})-[:RESOLVES_TO]->(m:CpgMethod {scan_id:$scan_id})
     WHERE m.name = 'handle' RETURN c.file_path AS file, c.line AS line, c.code AS code
+- Names: CpgMethod.name and CpgCall.name are the short name (handle); full_name / method_full_name are
+  package-qualified (pkg.Type.handle). Match short names with `name`. If a lookup returns 0 rows, try the
+  other name form or CONTAINS once before you say something does not exist.
 - An ERROR is information: fix the query once or twice, then answer with what you have.
 
 HOW TO ANSWER
