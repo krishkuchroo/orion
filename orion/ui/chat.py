@@ -23,6 +23,8 @@ from orion.lm import format as fmt
 from orion.lm import tools
 from orion.lm.model import ContextOverflow
 
+from orion.agent.sessions import SAMPLING, ChatSession, _now, list_sessions  # noqa: F401 -- re-exported
+
 from . import findings as findings_mod
 
 MAX_TOOLS = 6
@@ -31,19 +33,12 @@ MAX_REPLY_TOKENS = 700
 CONTEXT_CAP = 8000
 CONTEXT_MARGIN = 200          # kept free on top of the reply budget when trimming history
 MAX_MISSTEPS = 2              # replies that were neither a usable action nor an answer, per turn
-SAMPLING = {"constrain": False, "max_tokens": MAX_REPLY_TOKENS, "context_cap": CONTEXT_CAP, "seed": 0,
-            "temperature": "model default", "top_p": "model default"}
 _PROMPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_prompt.txt")
-_SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 _ACTION_START = re.compile(r'\{\s*"action"')
 _STREAM_HOLD = re.compile(r'\{\s*"action"|```')
 _HOLD_CHARS = 12              # longest marker prefix that may still be arriving
 _CITE = re.compile(rf"(?<![\w./@-])((?:[\w@.-]+/)*[\w@-][\w@.-]*\.{findings_mod._EXT}):(\d+)(?:-(\d+))?")
 _CHAT_ACTIONS = ("run_cypher", "read_code")
-
-
-def _now() -> str:
-    return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
 def system_prompt() -> str:
@@ -107,65 +102,6 @@ class ModelSlot:
     def state(self) -> dict:
         return {"loaded": self._model is not None, "path": self.path,
                 "exists": os.path.isdir(self.path), "busy": self.busy(), **self._state}
-
-
-# ---- transcript ----------------------------------------------------------------------------------
-
-class ChatSession:
-    """Append-only JSONL transcript at `<run_dir>/chat/<session>.jsonl`. Line 1 is the session's
-    meta (the sampling settings in force); every other line is one turn."""
-
-    def __init__(self, run_dir: str, session_id: str):
-        if not isinstance(session_id, str) or not _SESSION_ID.match(session_id):
-            raise ValueError("invalid session id")
-        self.id = session_id
-        self.path = os.path.join(run_dir, "chat", session_id + ".jsonl")
-
-    def _lines(self) -> list[dict]:
-        if not os.path.exists(self.path):
-            return []
-        out = []
-        with open(self.path, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(row, dict):
-                    out.append(row)
-        return out
-
-    def meta(self) -> dict:
-        lines = self._lines()
-        return lines[0]["meta"] if lines and "meta" in lines[0] else {}
-
-    def turns(self) -> list[dict]:
-        return [row for row in self._lines() if "meta" not in row]
-
-    def append(self, turn: dict) -> None:
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        new = not os.path.exists(self.path)
-        with open(self.path, "a", encoding="utf-8") as f:
-            if new:
-                f.write(json.dumps({"meta": {"created": _now(), "sampling": SAMPLING}}) + "\n")
-            f.write(json.dumps(turn, default=str) + "\n")
-
-
-def list_sessions(run_dir: str) -> list[dict]:
-    d = os.path.join(run_dir, "chat")
-    if not os.path.isdir(d):
-        return []
-    out = []
-    for name in sorted(os.listdir(d)):
-        if not name.endswith(".jsonl"):
-            continue
-        try:
-            turns = ChatSession(run_dir, name[:-6]).turns()
-        except ValueError:
-            continue
-        first = next((t.get("text") for t in turns if t.get("role") == "user"), None)
-        out.append({"id": name[:-6], "turns": len(turns), "first": first})
-    return out
 
 
 # ---- parsing -------------------------------------------------------------------------------------
