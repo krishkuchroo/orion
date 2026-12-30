@@ -1,0 +1,113 @@
+/* Design tokens: neutral greys, one accent, four verdict colours, an 8px spacing grid, two themes.
+   Colour is used only for meaning (a verdict, a warning, the one primary action). */
+:root {
+  color-scheme: light dark;
+
+  --font: "Figtree Variable", "Figtree", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --text-s: 15px;      /* the floor: nothing on screen is smaller */
+  --text: 17px;
+  --text-l: 20px;
+  --text-xl: 30px;
+  --mono-size: 15px;
+
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 16px;
+  --s4: 24px;
+  --s5: 32px;
+  --s6: 48px;
+
+  --radius: 10px;
+  --radius-s: 6px;
+  --topbar: 64px;
+  --sidebar: 216px;
+
+  --bg: #f6f6f7;
+  --surface: #ffffff;
+  --sunken: #f0f0f2;
+  --border: #e2e2e6;
+  --border-strong: #c9c9d0;
+  --ink: #17181c;
+  --ink-2: #3f4048;
+  --muted: #5d5e68;
+  --accent: #2b55d3;
+  --accent-ink: #ffffff;
+  --accent-soft: #e9eefc;
+  --focus: #2b55d3;
+
+  --confirm: #a8201a;
+  --confirm-soft: #fdecea;
+  --unclear: #7a4a00;
+  --unclear-soft: #fcf1d8;
+  --reject: #4b4c55;
+  --reject-soft: #ececef;
+  --failed: #5b3cb0;
+  --failed-soft: #efeafc;
+  --ok: #1b6b3c;
+  --ok-soft: #e4f4ea;
+
+  --mark: #fff3c4;      /* the marked line in a code window */
+  --shadow: 0 1px 2px rgba(20, 20, 30, 0.06);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #101113;
+    --surface: #18191c;
+    --sunken: #131416;
+    --border: #2a2b31;
+    --border-strong: #3d3e46;
+    --ink: #ededf0;
+    --ink-2: #cfd0d6;
+    --muted: #a2a3ad;
+    --accent: #8fabff;
+    --accent-ink: #0d1430;
+    --accent-soft: #1c2545;
+    --focus: #8fabff;
+
+    --confirm: #ff9c94;
+    --confirm-soft: #3a1917;
+    --unclear: #f0c36a;
+    --unclear-soft: #33270f;
+    --reject: #b9bac3;
+    --reject-soft: #26272c;
+    --failed: #c3adff;
+    --failed-soft: #261f3f;
+    --ok: #7fd3a0;
+    --ok-soft: #142a1d;
+
+    --mark: #3a3212;
+    --shadow: none;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #101113;
+  --surface: #18191c;
+  --sunken: #131416;
+  --border: #2a2b31;
+  --border-strong: #3d3e46;
+  --ink: #ededf0;
+  --ink-2: #cfd0d6;
+  --muted: #a2a3ad;
+  --accent: #8fabff;
+  --accent-ink: #0d1430;
+  --accent-soft: #1c2545;
+  --focus: #8fabff;
+
+  --confirm: #ff9c94;
+  --confirm-soft: #3a1917;
+  --unclear: #f0c36a;
+  --unclear-soft: #33270f;
+  --reject: #b9bac3;
+  --reject-soft: #26272c;
+  --failed: #c3adff;
+  --failed-soft: #261f3f;
+  --ok: #7fd3a0;
+  --ok-soft: #142a1d;
+
+  --mark: #3a3212;
+  --shadow: none;
+}
