@@ -44,6 +44,27 @@ def source_files(path: str, limit: int = MAX_COUNT) -> list[str]:
     return out
 
 
+# ---- agent scan engine ----
+def _agent_engine(exists: bool, frontend: str | None) -> dict:
+    """Whether `orion scan --engine agent` can run here: a language Joern can build, and a model configuration
+    that resolves (the local model is on disk, or an endpoint is set). The reason never quotes a configured value
+    other than the model folder."""
+    if not exists:
+        return {"available": False, "reason": "no repo selected"}
+    if frontend is None:
+        return {"available": False, "reason": "no language marker found in this repo"}
+    from orion import doctor
+    from orion.agent import config as llm_config
+    try:
+        level, detail = doctor._check_model(llm_config.load_config())
+    except (ValueError, OSError) as exc:
+        return {"available": False, "reason": f"the agent model configuration did not load: {exc}"}
+    if level == "fail":
+        return {"available": False, "reason": f"agent model: {detail}"}
+    return {"available": True, "reason": None}
+# ---- end agent scan engine ----
+
+
 def inspect(path: str, models_dir: str) -> dict:
     path = os.path.expanduser((path or "").strip())
     exists = os.path.isdir(path)
@@ -80,7 +101,7 @@ def inspect(path: str, models_dir: str) -> dict:
             "name": os.path.basename(os.path.abspath(path)) if exists else None,
             "markers": markers, "frontend": frontend, "language": language, "ambiguous": len(markers) > 1,
             "file_count": count, "file_count_capped": count is not None and count >= MAX_COUNT,
-            "engines": {"lm": lm, "claude": claude}}
+            "engines": {"lm": lm, "claude": claude, "agent": _agent_engine(exists, frontend)}}
 
 
 def clone(git_url: str, dest_root: str, run=subprocess.run) -> str:
