@@ -181,3 +181,43 @@ def test_the_report_counts_wrong_guards_apart():
     text = run.report(results)
     assert "wrong-true 1, wrong-false 0" in text and "6/7" in text
     assert "expected h guarded false; guarded: ['true']" in text
+
+
+# ─────────────────────────────── the pinned outcome ───────────────────────────────
+def test_measured_has_every_case_and_expectation_and_no_others():
+    measured = run.measured()
+    assert set(measured) == {"measured_on", "orion_commit", "cases"}
+    assert set(measured["cases"]) == {f"{lang}/{pattern}" for lang, pattern in CASES}
+    for lang, pattern in CASES:
+        case = measured["cases"][f"{lang}/{pattern}"]
+        checks = run.compare(run.expected(lang, pattern), None)
+        assert set(case) == {"passed", "expectations"}
+        assert list(case["expectations"]) == [c["expected"] for c in checks]
+        for c, e in zip(checks, case["expectations"].values()):
+            assert set(e) == {"held", "verdict"} and e["held"] is (e["verdict"] == "right")
+            assert e["verdict"] != "not_built"
+            c["verdict"] = e["verdict"]
+        assert case["passed"] is run.passed(checks)
+
+
+def _results(facts, error=None):
+    checks = run.compare(_expected(), facts)
+    return [{"lang": "js", "pattern": "direct", "error": error, "checks": checks, "facts": facts}]
+
+
+def test_write_measured_pins_a_full_run_and_refuses_one_that_did_not_build(monkeypatch, tmp_path):
+    monkeypatch.setattr(run, "MEASURED", tmp_path / "measured.json")
+    assert "not written" in run.write_measured(_results(None, "no Joern"))
+    assert not run.MEASURED.exists()
+    run.write_measured(_results(_facts(flows=[])))
+    assert run.measured()["cases"] == {"js/direct": {"passed": False, "expectations": {
+        "source at line 3": {"held": True, "verdict": "right"},
+        "sql sink at line 5": {"held": True, "verdict": "right"},
+        "flow from line 3 to line 5": {"held": False, "verdict": "missing"}}}}
+
+
+def test_write_measured_needs_every_language(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["run", "--lang", "js", "--write-measured"])
+    with pytest.raises(SystemExit):
+        run.main()
+    assert "leave out --lang" in capsys.readouterr().err

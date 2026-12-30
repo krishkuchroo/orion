@@ -12,7 +12,7 @@ wrong-true 0, wrong-false 0, one "unknown" where the source has an answer.
 
 ## Pass rate
 
-| pattern | passes | JavaScript | Python | Java | passes, source line ignored |
+| pattern | passes | JavaScript | Python | Java | after the fact: source line ignored |
 |---|---|---|---|---|---|
 | direct | 0/3 | fail | fail | fail | 1/3 (Java) |
 | through_helper | 0/3 | fail | fail | fail | 2/3 (JavaScript, Java) |
@@ -23,9 +23,12 @@ wrong-true 0, wrong-false 0, one "unknown" where the source has an answer.
 | unguarded_route | 3/3 | pass | pass | pass | 3/3 |
 | **all** | **5/21** | **2/7** | **2/7** | **1/7** | **12/21** |
 
-The last column was added after the first results were seen. Every flow case fails on the line of its source (gap 1),
-which hides everything else, so it also accepts a source or a flow start on another line. The first number is the
-result; the last one helps to read it.
+**The strict 5/21 is the result.** The last column was added after the fact, when the first results had been seen. Every
+flow case fails on its source, mostly because it is marked on another line (gap 1), and that hides the rest. The column
+accepts a source or a flow start on any line, which gives 12/21. Two of those passes are worth nothing:
+
+- **Java `sanitized`** is not earned. The flow it accepts starts at the SQL call itself, not at the request (gap 2).
+- **JavaScript `constant_input`** could not fail its flow check. Express has no SQL in candidate flows (gap 3).
 
 ## Per language, one check per expectation
 
@@ -42,18 +45,19 @@ expected flow was found as written, and `sanitized` was never right.**
 
 ## Known gaps
 
-The causes come from reading the code and the FLOWS_TO edges of the cases.
+`docs/notes/new-day-graph-gaps.md` has the code behind each one, under its own numbers.
 
-1. **A source is marked where the value is first used in a call, not where it is read.** In 12 of 15
-   flow cases the graph's sources are all on another line. Orion marks calls, and `req.query.x` or a Spring parameter is not one. This may be a difference in
-   meaning and not a fault: Krish decides whether the cases or the graph should move.
-2. **Java: `this` counts as untrusted input.** Every parameter of an entry function is a source, and `this` is one.
-   Any `this.jdbc.…` call in a handler is then a source and a flow, whatever its arguments are. This gives the false
-   flow in `constant_input`. In `sanitized` the one flow is from `this`, not from the request, so it is marked
-   not sanitized. In Python the same happens with `conn` in `through_callback`: `find` is taken for an entry function.
+1. **A source is marked at the first call that takes the input, not at the line that reads it.** In 12 of 15 flow cases
+   the graph's sources are all on another line. This may be a difference in meaning and not a fault: Krish decides
+   whether the cases or the graph should move.
+2. **Every call in an entry function starts a flow, whatever its arguments are.** This gives the false flow in Java's
+   `constant_input`, and the flow in `sanitized` that skips `parseInt` and is marked not sanitized. In Python's
+   `through_callback`, `find` is taken for an entry function and the same happens. Java's `this` also counts as untrusted
+   input, which marks calls such as `this.jdbc.…` as sources.
+   *Corrected: this note first blamed `this` for the two Java flows. Without `this` they stay the same.*
 3. **Express: SQL is not a kind of candidate flow.** The `sinks` tool knows SQL, but candidate flows use the Express
    profile's own list, which has no SQL. Fails `direct` and `sanitized`; `constant_input` cannot fail on it.
-4. **Flask: `request` is not a source, and the views are not entry functions.** In `direct` and `sanitized` the graph
+4. **Flask: `request` is not a source, and views without parameters are not entry functions.** In `direct` and `sanitized` the graph
    has the right FLOWS_TO edge (10 to 13, 11 to 12), but nothing marks its start as input. The flow
    check of `constant_input` cannot fail.
 5. **Python: `db.execute(sql)` is called `code_exec`, not `sql`.** "exec" is part of "execute", and the more severe
@@ -108,5 +112,8 @@ The causes come from reading the code and the FLOWS_TO edges of the cases.
 
 Twice. In the first run a mistake in the runner stopped the six route cases before their guards were read. The runner
 was fixed, and all 21 cases were run again. The 15 flow cases gave the same facts both times. Joern parsed every case.
+
+The outcome is pinned in `bench/flowbench/measured.json`, and a slow test compares a new run with it. The first such run,
+later the same day at commit `d54aa1d`, matched in all 21 cases and all 54 expectations.
 
 One case per pattern and language is too few for a rate that means much: read the gaps, not the percentages.

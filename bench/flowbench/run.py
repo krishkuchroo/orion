@@ -11,6 +11,7 @@ import os
 import shutil
 import tempfile
 from collections import Counter
+from datetime import date
 from pathlib import Path
 
 from orion import config, graph_build
@@ -18,6 +19,7 @@ from orion.agent import tools
 from orion.graphdb import GraphDB
 
 CASES = Path(__file__).resolve().parent / "cases"
+MEASURED = CASES.parent / "measured.json"
 LANGS = ("js", "python", "java")
 PATTERNS = ("direct", "through_helper", "through_callback", "sanitized", "constant_input", "guarded_route",
             "unguarded_route")
@@ -158,12 +160,35 @@ def passed(checks: list[dict], *, ignore_source_line: bool = False) -> bool:
     return all(c["verdict"] in good for c in checks if c["kind"] != "sanitized")
 
 
+# ─────────────────────────────── the pinned outcome ───────────────────────────────
+def outcome(checks: list[dict]) -> dict:
+    """What measured.json keeps of a case: whether it passes, and each expectation's verdict."""
+    return {"passed": passed(checks), "expectations": {
+        c["expected"]: {"held": c["verdict"] == "right", "verdict": c["verdict"]} for c in checks}}
+
+
+def measured() -> dict:
+    return json.loads(MEASURED.read_text())
+
+
+def write_measured(results: list[dict]) -> str:
+    """Pin `results`, a run of every case, as the outcome tests/test_flowbench_measured.py expects. Returns what to
+    tell the user. A run with a case that did not build is not an outcome, and pins nothing."""
+    broken = [f"{r['lang']}/{r['pattern']}" for r in results if r["error"]]
+    if broken:
+        return f"{MEASURED.name} not written: {', '.join(broken)} did not build"
+    MEASURED.write_text(json.dumps({
+        "measured_on": date.today().isoformat(), "orion_commit": graph_build._commit_sha(str(CASES)),
+        "cases": {f"{r['lang']}/{r['pattern']}": outcome(r["checks"]) for r in results}}, indent=2) + "\n")
+    return f"wrote {MEASURED}"
+
+
 # ─────────────────────────────── the report ───────────────────────────────
 def report(results: list[dict]) -> str:
     langs = [lang for lang in LANGS if any(r["lang"] == lang for r in results)]
     by_case = {(r["lang"], r["pattern"]): r for r in results}
     lines = []
-    for title, loose in (("passes", False), ("passes when the line of the source is ignored", True)):
+    for title, loose in (("passes", False), ("after the fact: passes when the line of the source is ignored (see the README)", True)):
         lines += [title, f"{'pattern':<17} {'passes':>7}  " + " ".join(f"{lang:>7}" for lang in langs)]
         totals = Counter()
         for pattern in PATTERNS:
@@ -211,7 +236,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--lang", choices=LANGS, help="only this language")
     parser.add_argument("--json", metavar="OUT", help="also write every check and fact to this file")
+    parser.add_argument("--write-measured", action="store_true",
+                        help=f"pin this run's outcome in {MEASURED.name}, on purpose: a slow test compares with it")
     args = parser.parse_args()
+    if args.lang and args.write_measured:
+        parser.error("--write-measured needs every language: leave out --lang")
     if problem := _database_problem():
         print(f"nothing measured: no Neo4j at {config.NEO4J_URI} ({problem})")
         return
@@ -226,6 +255,8 @@ def main() -> None:
             if args.json:       # after every case, so a run that dies keeps what it measured
                 Path(args.json).write_text(json.dumps(results, indent=2) + "\n")
     print("\n" + report(results))
+    if args.write_measured:
+        print("\n" + write_measured(results))
 
 
 if __name__ == "__main__":
