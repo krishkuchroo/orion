@@ -430,6 +430,15 @@ def _build_parser() -> argparse.ArgumentParser:
                          help="build/refresh the global Metasploit exploit-reference corpus (one-time)")
     idx.add_argument("--refresh", action="store_true",
                      help="re-download the Metasploit metadata index before building")
+
+    # ---- agent: model + doctor ------------------------------------------------------------------
+    model = sub.add_parser("model", help="manage the local agent model")
+    pull = model.add_subparsers(dest="model_cmd", required=True).add_parser(
+        "pull", help="download the local model from Hugging Face (needs the network and the `lm` extra)")
+    pull.add_argument("--repo", metavar="ID", help="Hugging Face repo id (default: Orion's base model)")
+    pull.add_argument("--path", metavar="DIR", help="where to put it (default: ORION_LLM_PATH)")
+    sub.add_parser("doctor", help="check Python, Docker, Neo4j, Joern and the model configuration")
+    # ---- end agent ------------------------------------------------------------------------------
     return parser
 
 
@@ -447,6 +456,28 @@ def main(argv: list[str] | None = None) -> int:
         return _run_gc(args)
     if args.cmd == "reanalyze":
         return _run_reanalyze(args)
+    # ---- agent: model + doctor ----
+    if args.cmd == "model":
+        return _run_model_pull(args)
+    if args.cmd == "doctor":
+        from . import doctor
+        return doctor.run()
+    # ---- end agent ----
+    return 0
+
+
+def _run_model_pull(args: argparse.Namespace) -> int:
+    """`orion model pull`: the one command of the model path that uses the network (agent/models.py)."""
+    from .agent import config as llm_config, models
+    repo = args.repo or models.DEFAULT_LOCAL_REPO
+    try:
+        path = args.path or llm_config.load_config().path
+        print(f"pulling {repo} -> {path}")
+        models.pull(repo, path)
+    except (models.PullError, OSError, ValueError) as exc:
+        print(f"orion model pull: {exc}", file=sys.stderr)
+        return 1
+    print(f"done: {path}")
     return 0
 
 
