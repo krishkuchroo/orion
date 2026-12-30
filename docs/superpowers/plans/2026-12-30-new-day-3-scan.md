@@ -80,18 +80,18 @@ def test_lead_accepts_the_agent_shape():
 @dataclass
 class WorkItem:
     kind: str            # "flow" | "entry"
-    id: str              # "F<rank>" for a flow, "E<n>" for an entry point
+    id: str              # "F<rank>" for a flow, "E<n>" for an entry-point or route row
     title: str
-    payload: dict        # the `flow` tool's result, or the entry-point row
+    payload: dict        # the `flow` tool's result, or the `entry_points` row (`kind` "route" or "entry")
     lm_signal: str | None = None     # "flagged" | "not_flagged" | None
 def build(ctx: ToolContext, *, max_flows: int = 50, max_entries: int = 20,
           lm_signals: dict[str, str] | None = None) -> list[WorkItem]
 def render(item: WorkItem) -> str     # the task text shown to the model, repo text neutralised
 ```
 
-Rules: flows come first in `rank` order, then entry points whose `guarded` is `"false"`, in file and line order. Entry points whose `guarded` is `"unknown"` are not work items. A tool error raises `WorkListError` with the tool's message.
+Rules: flows come first in `rank` order, then `entry_points` rows whose `guarded` is `"false"`, in file and line order. The tool returns both kinds of row (`kind: "route"` for a route registration, `kind: "entry"` for an entry point no route handles), and both are work items; a route's title is its `http_method` and `route`, and a route row whose `function` is null is still a work item (the investigator starts from its file and line). Rows whose `guarded` is `"unknown"` are not work items. A tool error raises `WorkListError` with the tool's message.
 
-- [ ] **Step 1: Write the failing tests** over a fake `ToolContext`: order and caps hold; an `"unknown"` entry point is skipped; `lm_signals={"F3": "flagged"}` lands on item `F3`; `render` puts every code line inside `<<<CODE>>>` markers; a missing overlay raises `WorkListError` carrying the rebuild command.
+- [ ] **Step 1: Write the failing tests** over a fake `ToolContext`: order and caps hold; an `"unknown"` row is skipped; a `kind: "route"` row with `function: None` becomes an item titled by its method and route; `lm_signals={"F3": "flagged"}` lands on item `F3`; `render` puts every code line inside `<<<CODE>>>` markers; a missing overlay raises `WorkListError` carrying the rebuild command.
 - [ ] **Step 2: Run to see them fail, implement, run to pass, commit** as `feat(scan): work list of flows and unguarded entry points`.
 
 ### Task 3: The investigator

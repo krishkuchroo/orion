@@ -191,7 +191,7 @@ def test_remote_model_prints_the_notice_to_stderr(capsys): ...
 **Interfaces:**
 - `suggestions(findings: list[dict], finding: dict | None, has_graph: bool, overview: dict | None = None) -> list[str]`, at most four strings.
 
-- [ ] **Step 1: Write the failing tests:** with `overview["counts"]["n_unguarded"] == 2` the list includes `"Which entry points have no guard?"`; with a pinned finding the first suggestion is still about that finding; with `overview=None` the output equals today's.
+- [ ] **Step 1: Write the failing tests:** with `overview["counts"]["n_unguarded"] == 2` the list includes `"Which entry points have no guard?"`; with `n_unguarded == 0` and `overview["counts"]["n_routes_unguarded"] == 3` it includes `"Which routes have no guard?"` (read both counts with `.get(..., 0)`); with a pinned finding the first suggestion is still about that finding; with `overview=None` the output equals today's.
 - [ ] **Step 2: Run to see them fail, implement, run to pass, commit** as `feat(chat): suggestions use the overlay counts`.
 
 ### Task 7: The question check
