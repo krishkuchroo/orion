@@ -118,6 +118,16 @@ def test_claude_engine_passes_no_model(mgr, tmp_path):
     assert "--model" not in argv and "--language" not in argv
 
 
+def test_agent_engine_is_offered_and_passes_no_model(mgr, tmp_path):
+    from orion.ui import scanproc
+    assert scanproc.ENGINES == ("lm", "claude", "agent")
+    started = mgr.start(str(tmp_path), "agent", "pythonsrc")
+    asyncio.run(asyncio.wait_for(_collect(mgr, started["run_id"]), 15))
+    argv = json.load(open(os.path.join(started["run_dir"], "argv.json")))
+    assert argv[argv.index("--engine") + 1] == "agent" and "--model" not in argv
+    assert argv[argv.index("--language") + 1] == "pythonsrc"
+
+
 def test_callbacks_fire_on_start_and_exit(tmp_path):
     fake = tmp_path / "fake_cli.py"
     fake.write_text(FAKE)

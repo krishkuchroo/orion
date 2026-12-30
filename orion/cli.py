@@ -6,6 +6,7 @@
     orion scan ./NodeGoat --json out.json   # also write the verdicts as JSON
     orion scan ./NodeGoat --quiet           # suppress per-event prints (still logs to file)
     orion scan ./NodeGoat --engine lm --model <path>   # in-process Orion-LM discovery, no claude
+    orion scan ./NodeGoat --engine agent                # agent investigates and checks, model from ORION_LLM_*
 
 Discovery and verification are two SEPARATE `claude -p` sessions (see the design doc) fanned out
 and joined here; this module owns only the wiring -- build -> index -> discover -> verify ->
@@ -87,6 +88,19 @@ def _load_lm_model(path: str):
     return lm_model.load(path)
 
 
+# ---- agent scan engine ------------------------------------------------------------------------
+def _open_agent_model(repo: str, on_event):
+    """Open the agent's model from the `ORION_LLM_*` configuration. A seam: tests replace it."""
+    from .agent import config as llm_config, models
+    return models.open_model(llm_config.load_config(), repo, on_event)
+
+
+def _is_agent_refusal(exc: BaseException) -> bool:
+    """True for the agent engine's EngineRefused, told without importing the engine."""
+    return type(exc).__name__ == "EngineRefused" and type(exc).__module__ == "orion.agent.scan.engine"
+# ---- end agent scan engine --------------------------------------------------------------------
+
+
 def _write_run_json(run_dir: str, info: dict) -> None:
     """Rewrite `<run_dir>/run.json` (the run's own record: scan_id, repo, engine, status). Best-effort,
     like the progress log: a full disk must not take the scan down with it."""
@@ -121,6 +135,12 @@ def _run_scan(args: argparse.Namespace) -> int:
     try:
         rc = _scan_pipeline(args, on_run_dir)
     except BaseException as exc:  # noqa: BLE001 -- record, then re-raise unchanged
+        # ---- agent scan engine: a refusal is one line and exit code 1, not a traceback ----
+        if _is_agent_refusal(exc):
+            print(f"orion scan: {exc}", file=sys.stderr)
+            finish("failed", str(exc))
+            return 1
+        # ---- end agent scan engine ----
         finish("failed", f"{exc.__class__.__name__}: {exc}")
         raise
     finish("complete" if rc == 0 else "failed", None if rc == 0 else f"exit code {rc}")
@@ -151,6 +171,12 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
     if lm_engine and not args.repo:
         print("orion scan: --engine lm needs the repo path for read_code even with --scan-id", file=sys.stderr)
         return 2
+    # ---- agent scan engine: it reads the same graph as lm, and reads source too ----
+    agent_engine = getattr(args, "engine", "claude") == "agent"
+    if agent_engine and not args.repo:
+        print("orion scan: --engine agent needs the repo path for read_code even with --scan-id", file=sys.stderr)
+        return 2
+    # ---- end agent scan engine ----
 
     # Deferred on purpose -- see module docstring.
     from . import config, discover, embed, graph_build, graphdb, report, verify
@@ -161,7 +187,7 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
     # package.json/express), so passing none here mirrors the discovery-profile pick below; build
     # resolves the Joern frontend itself and would select the same base profile.
     lm_profile = None
-    if lm_engine and args.repo:
+    if (lm_engine or agent_engine) and args.repo:   # one build serves both engines
         from .graph import profiles
         lm_profile = profiles.with_lm_sinks(profiles.select_profile(args.repo))
 
@@ -170,7 +196,8 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
     # before any discovery runs, with the command that rebuilds it.
     if args.scan_id:
         from .graph import scans
-        problem = scans.check_usable(args.scan_id, engine="lm" if lm_engine else "claude", repo=args.repo)
+        problem = scans.check_usable(args.scan_id, engine="lm" if lm_engine else "agent" if agent_engine else "claude",
+                                     repo=args.repo)
         if problem:
             print(f"orion scan: {problem}", file=sys.stderr)
             return 2
@@ -291,6 +318,8 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
                             detail=f"graph node count unavailable, using base discovery timeout: {exc}"))
         if lm_engine:
             return _pipeline_lm(node_count)
+        if agent_engine:
+            return _pipeline_agent(node_count)
         d_timeout = config.discover_timeout(node_count)
         on_event(_event("discover", "start",
                         detail=f"discovery fleet starting ({node_count} nodes, per-shape timeout {d_timeout}s)"))
@@ -336,6 +365,100 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
         # INCONCLUSIVE rather than inventing a CONFIRM (lm_verdicts).
         on_event(_event("verify", "done", detail="skipped (engine=lm)"))
         return lm_verdicts(leads)
+
+    # ---- agent scan engine ----------------------------------------------------------------------
+    def _pipeline_agent(node_count: int):
+        # An agent investigates each work item and a second pass checks each lead from a new context. Every
+        # model is opened HERE, after the build, so Joern and a model are never in memory together; the
+        # optional judge model is unloaded before the agent's own model is opened, so two models never are.
+        from .agent import loop as agent_loop
+        from .agent.scan import engine as agent_scan
+
+        agent_scan.check_ready(scan_id)     # refuses before any model is loaded
+        steps_path = Path(run_dir) / "steps.jsonl"
+
+        def _log_step(step) -> None:
+            try:
+                with open(steps_path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"ts": _now(), **agent_loop.step_to_json(step)}, default=str) + "\n")
+            except OSError as exc:
+                on_event(_event("discover", "warn", shape="AG", detail=f"a step was not logged: {exc}"))
+
+        signals = None
+        if args.judge_model:
+            signals = _judge_signals(agent_scan, _log_step)
+
+        on_event(_event("discover", "tool", shape="AG",       # the engine itself writes the start event
+                        detail=f"agent scan: opening the model ({node_count} nodes, engine=agent)"))
+        try:
+            model = _open_agent_model(args.repo, on_event)
+        except Exception as exc:  # noqa: BLE001 -- a missing or misconfigured model is a refusal, not a traceback
+            raise agent_scan.EngineRefused(
+                f"the agent's model could not be opened ({type(exc).__name__}: {exc}); "
+                "`orion doctor` shows the model configuration") from None
+        try:
+            verdicts = agent_scan.run(scan_id, args.repo, on_event, model=model, max_flows=args.max_flows,
+                                      max_entries=args.max_entries, lm_signals=signals, on_step=_log_step)
+        finally:
+            try:   # MLX's own peak: psutil cannot see unified (Metal) memory. Only when MLX is already loaded.
+                mx = sys.modules.get("mlx.core")
+                if mx is not None:
+                    on_event(_event("verify", "timing", shape="AG",
+                                    detail=f"mlx peak memory: {mx.get_peak_memory() / 1e6:.0f} MB"))
+            except Exception:  # noqa: BLE001 -- a measurement, never fatal
+                pass
+        return verdicts
+
+    def _judge_signals(agent_scan, log_step) -> dict:
+        # --judge-model: the Orion-LM model judges the top flows first. What it flags travels with each work
+        # item as a hint. Its leads are not reported, and it is unloaded before the agent's model is opened.
+        from .agent.tools import ToolContext
+        from .lm import engine as lm_engine_mod
+
+        incomplete: list[str] = []
+
+        def judge_event(e: dict) -> None:
+            # Any trouble at all means some flow may not have been judged: an error, a warning (a case that did
+            # not fit, a stop), or a step that reports an error in its text.
+            if e.get("event") in ("error", "warn") or "[error" in (e.get("detail") or ""):
+                incomplete.append(e.get("detail") or "")
+            # Its start, lead and done are steps of this scan's discovery, not the scan's own.
+            kind = e.get("event") if e.get("event") in ("warn", "error", "timing") else "tool"
+            on_event({**e, "event": kind, "lead": None, "detail": f"judge model: {e.get('detail') or ''}"})
+
+        on_event(_event("discover", "tool", shape="AG", detail=f"judge model: loading {args.judge_model}"))
+        try:
+            judge = _load_lm_model(args.judge_model)
+        except Exception as exc:  # noqa: BLE001 -- a wrong path is a refusal, not a traceback
+            raise agent_scan.EngineRefused(
+                f"the judge model could not be loaded from {args.judge_model} ({type(exc).__name__}: {exc})") from None
+
+        def judge_step(step) -> None:
+            if isinstance(step, dict) and step.get("error"):
+                incomplete.append(str(step["error"]))
+            log_step({**step, "pass": "judge"})
+
+        try:
+            leads = lm_engine_mod.discover_lm(scan_id, args.repo, judge_event, profile=profile, model=judge,
+                                              max_flows=args.max_flows, on_step=judge_step)
+        finally:
+            unload = getattr(judge, "unload", None)
+            if callable(unload):
+                unload()
+            del judge
+        db = graphdb.GraphDB()
+        try:
+            signals = agent_scan.signals_from_judge(ToolContext(db=db, scan_id=scan_id, repo_path=args.repo), leads,
+                                                    args.max_flows, complete=not incomplete)
+        finally:
+            db.close()
+        flagged = sum(v == "flagged" for v in signals.values())
+        on_event(_event("discover", "tool", shape="AG",
+                        detail=f"judge model: flagged {flagged} of {len(signals)} flows it gave a signal for"
+                               + ("" if not incomplete else "; its pass had errors or warnings, so flows it did "
+                                                             "not flag carry no signal")))
+        return signals
+    # ---- end agent scan engine ------------------------------------------------------------------
 
     if args.watch:
         stop = threading.Event()
@@ -409,12 +532,23 @@ def _build_parser() -> argparse.ArgumentParser:
                            "Off by default; runs on the host.")
     scan.add_argument("--runtime-budget", dest="runtime_budget", type=int, default=200,
                       help="max inputs the runtime fuzz loop drives (default 200)")
-    scan.add_argument("--engine", choices=["claude", "lm"], default="claude",
-                      help="discovery engine: `claude` (default; `claude -p` fleet + verifier) or `lm` "
+    scan.add_argument("--engine", choices=["claude", "lm", "agent"], default="claude",
+                      help="discovery engine: `claude` (default; `claude -p` fleet + verifier), `lm` "
                            "(in-process Orion-LM model via --model; verifier skipped, leads reported "
-                           "INCONCLUSIVE)")
+                           "INCONCLUSIVE) or `agent` (the model configured by ORION_LLM_* investigates flows "
+                           "and unguarded entry points, then checks each lead from a new context)")
     scan.add_argument("--model", dest="lm_model", metavar="PATH",
                       help="path to the Orion-LM model (engine=lm)")
+
+    # ---- agent scan engine ----
+    scan.add_argument("--judge-model", dest="judge_model", metavar="PATH",
+                      help="engine=agent: path to an Orion-LM model that judges the flows first; what it flags "
+                           "is passed to the agent as a hint, and its own leads are not reported")
+    scan.add_argument("--max-flows", dest="max_flows", type=int, default=50, metavar="N",
+                      help="engine=agent: how many top candidate flows to investigate (default 50)")
+    scan.add_argument("--max-entries", dest="max_entries", type=int, default=20, metavar="N",
+                      help="engine=agent: how many unguarded entry points to investigate (default 20)")
+    # ---- end agent scan engine ----
 
     scan.add_argument("--run-dir", dest="run_dir", metavar="DIR",
                       help="write this run's progress.jsonl / run.json / verdicts.json into DIR "

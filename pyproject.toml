@@ -39,12 +39,13 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["orion", "orion.graph", "orion.lm", "orion.runtime", "orion.ui", "orion.agent"]
+packages = ["orion", "orion.graph", "orion.lm", "orion.runtime", "orion.ui", "orion.agent", "orion.agent.scan"]
 
 [tool.setuptools.package-data]
 # Krish's Orion-LM system prompt ships with the package (format.system_message reads it).
 "orion.lm" = ["system_prompt.txt", "schema_card.txt"]
 "orion.agent" = ["schema_card.txt", "chat_prompt.txt"]
+"orion.agent.scan" = ["*.txt"]
 # The streaming build runs the Joern script; the UI chat reads its prompt.
 "orion.graph" = ["joern_scripts/*.sc"]
 "orion.ui" = ["chat_prompt.txt"]

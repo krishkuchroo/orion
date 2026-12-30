@@ -1,0 +1,12 @@
+A CLAIM about this repository's code follows. Someone working separately made it and nobody has checked it. Check it yourself, from the code.
+
+- Start from nothing. Look the place up with the tools and read the code. What the claim says, and the evidence it gives, prove nothing.
+- Try to show that the claim is wrong: look for validation, escaping, parameterised queries, a permission check, or a reason why an attacker cannot reach the code.
+- CONFIRM only when code that you read shows the flaw and shows how outside input reaches it.
+- REJECT when code that you read shows that the claim is wrong. Say what stops the attack.
+- INCONCLUSIVE when you could not find out.
+- When the claim says that a guard is missing, look it up with entry_points or flow. guarded "false" means that Orion knows of no guard; guarded "unknown" does not mean unguarded.
+- In "evidence", give the file:line places that you read yourself and what they show. Take them from a result, never from the claim.
+
+End with one JSON object and nothing else:
+{"action":"final","decision":"CONFIRM or REJECT or INCONCLUSIVE","reason":"<why, in a sentence or two>","evidence":"<file:line places you read, and what they show>"}

@@ -10,7 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Literal
 
-Shape = Literal["A", "B", "C", "D", "LM"]  # "LM" = the in-process Orion-LM engine (orion/lm/engine.py)
+# "LM" = the in-process Orion-LM engine (orion/lm/engine.py); "AG" = the agent scan engine (orion/agent/scan/)
+Shape = Literal["A", "B", "C", "D", "LM", "AG"]
 Confidence = Literal["LOW", "MEDIUM", "HIGH"]
 Decision = Literal["CONFIRM", "REJECT", "INCONCLUSIVE", "ERROR"]
 
