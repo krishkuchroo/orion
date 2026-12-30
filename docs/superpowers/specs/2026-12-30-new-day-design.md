@@ -167,7 +167,20 @@ Entry points and guards:
 
 - `EntryPoint` gains `http_method` and `route` where the code makes them recoverable.
 - New node `Guard {scan_id, uid, kind, name, file_path, line}` with
-  `(Guard)-[:GUARDS]->(EntryPoint)`.
+  `(Guard)-[:GUARDS]->(EntryPoint | Route)`.
+- New node `Route {scan_id, uid, http_method, route, guarded, file_path, line}`, one per route
+  registration a pack recognises, with `(Route)-[:HANDLED_BY]->(CpgMethod)` when the handler
+  resolves. `guarded` comes from the registration's own middleware, decorators or annotations, so
+  it is set even when the handler does not resolve. Added 2026-12-30 during the foundation build:
+  in a plain Express app the route handlers are arrow functions, which the existing entry-point
+  rule skips, so `EntryPoint` alone carried no guard facts there (NodeGoat: 24 entry points, none
+  a route handler; 20 registrations, 12 guarded and 8 open). The entry-point rule and the
+  `EntryPoint` set are not changed **(Claude's call)**.
+- A handler resolves from the site's method reference when it is inline, or by property name when
+  exactly one function is assigned to that name. Anything else gets no `HANDLED_BY`.
+- A flow's `guarded` uses the routes of its source's function first and the entry-point rule
+  otherwise. Several routes on one function: any open route makes it `"false"`, otherwise any
+  unknown makes it `"unknown"`, otherwise `"true"`.
 - Version one recognises route middleware (Express), decorators (Flask, Django) and annotations
   (Spring). Other stacks get no guards and are reported as "guards unknown", never as "unguarded"
   **(Claude's call)**.
@@ -212,7 +225,9 @@ replaces the nodes it pointed at.
 - New nodes `Repo` and `Folder`, with `(Repo)-[:CONTAINS]->(Folder)` and
   `(Folder)-[:CONTAINS]->(Folder | CpgFile)`.
 - Each of `Repo`, `Folder`, `CpgFile` and `CpgMethod` carries rolled-up counts: functions, entry
-  points, unguarded entry points, sources, sinks by category, flows, findings.
+  points, unguarded entry points, routes, unguarded routes, sources, sinks by category, flows,
+  findings. Entry-point counts count `EntryPoint` nodes only; routes are counted beside them
+  (`n_routes`, `n_routes_unguarded`, `n_routes_guard_unknown`).
 - Each carries a one-line `summary` built from those counts by a template. No model runs at build
   time **(Claude's call)**: the build stays deterministic and free, and CI needs no model to build.
 
@@ -252,7 +267,7 @@ About ten ready-made tools, each a tested query with a fixed, small result shape
 | `overview(path)` | The zoom-level summary and counts for the repo, a folder or a file |
 | `find_function(name)` | Functions matching a name, with file and lines |
 | `callers(function)` / `callees(function)` | Who calls it, what it calls |
-| `entry_points(filter)` | Entry points, optionally only unguarded ones |
+| `entry_points(filter)` | Routes and entry points (`kind` is `route` or `entry`; a handler never appears twice), optionally only unguarded ones |
 | `sinks(category)` | Sink calls of a class, name-matched by default |
 | `flows(filter)` / `flow(id)` | Candidate flows, and one flow's full path with roles |
 | `findings(filter)` | Findings already recorded for this scan |

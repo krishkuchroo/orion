@@ -127,12 +127,14 @@ Rules:
 
 | Kind | Reported when | Severity |
 |---|---|---|
-| `unguarded_entry_point` | a head entry point has `guarded == "false"` and it is new, or its base counterpart had `"true"` | high |
-| `removed_guard` | a base `Guard` on a matched entry point has no counterpart in head | high |
+| `unguarded_entry_point` | a head `entry_points` row has `guarded == "false"` and it is new, or its base counterpart had `"true"` | high |
+| `removed_guard` | a name in a matched base row's `guards` is missing from the head row's `guards` | high |
 | `removed_sanitizer` | a matched flow was `sanitized` in base and is not in head | high |
 | `new_flow` | a head flow whose source and sink calls have no matched base flow | high when the sink category's severity in `pathfind._SINK_SEVERITY` is 4 or 5, medium for 3, low below |
-| `new_entry_point` | a head entry point with no base counterpart, when not already reported as unguarded | low |
+| `new_entry_point` | a head `entry_points` row with no base counterpart, when not already reported as unguarded | low |
 | `new_sink` | a head name-matched sink call with no base counterpart, when not the sink of a reported `new_flow` | low |
+
+The `entry_points` tool returns two kinds of row, and the three entry-point kinds above cover both. A `kind: "route"` row (one per route registration; `function` may be null) is matched between base and head by `(http_method, route)`, never by line. A `kind: "entry"` row is matched by its function through `identity`, as before. A change's `title` names the route (`GET /dashboard`) for a route row and the function for an entry row. Add tests: a route that loses `isLoggedIn` between base and head reports one `removed_guard` and one `unguarded_entry_point` for that route; a route whose registration only moved lines reports nothing.
 
 Entry points are matched by `function_key`. Changes are ordered by severity, then file, then line.
 
