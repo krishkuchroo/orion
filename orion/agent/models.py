@@ -90,6 +90,8 @@ class OpenAICompatModel:
         try:
             data = json.loads(raw)
             text = data["choices"][0]["message"]["content"] or ""
+            if not isinstance(text, str):
+                raise TypeError("content is not a string")
             usage = data.get("usage") or {}
             details = usage.get("prompt_tokens_details") or {}
             result = GenResult(text=text, prompt_tokens=_count(usage, "prompt_tokens", -1),

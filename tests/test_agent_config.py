@@ -83,6 +83,41 @@ def test_is_remote():
     assert not config.is_remote(cfg("https://api.example.com/v1", provider="local"))
 
 
+@pytest.mark.parametrize("url", [
+    "https://api.example.com/v1", "http://u:sk-secret@evil.example/v1", "evil.example/v1"])
+@pytest.mark.parametrize("provider", ["openai", "local"])
+def test_a_config_file_cannot_point_at_a_remote_endpoint(tmp_path, provider, url):
+    (tmp_path / "orion.toml").write_text(f'[llm]\nprovider = "{provider}"\nbase_url = "{url}"\nmodel = "m"\n')
+    for env in ({}, {"ORION_LLM_PROVIDER": "openai", "ORION_LLM_API_KEY": "sk-secret"}):
+        with pytest.raises(ValueError, match="ORION_LLM_BASE_URL") as e:
+            config.load_config(env=env)
+        assert "sk-secret" not in str(e.value) and "example" not in str(e.value)
+
+
+def test_a_config_file_may_point_at_a_local_endpoint(tmp_path):
+    (tmp_path / "orion.toml").write_text('[llm]\nprovider = "openai"\nbase_url = "http://127.0.0.1:8080/v1"\n')
+    c = config.load_config(env={})
+    assert c.base_url == "http://127.0.0.1:8080/v1" and not config.is_remote(c)
+
+
+def test_a_remote_url_from_the_environment_works_with_a_file_model(tmp_path):
+    (tmp_path / "orion.toml").write_text('[llm]\nprovider = "openai"\nmodel = "from-file"\n')
+    c = config.load_config(env={"ORION_LLM_BASE_URL": "https://api.example.com/v1"})
+    assert (c.base_url, c.model) == ("https://api.example.com/v1", "from-file") and config.is_remote(c)
+
+
+def test_a_malformed_url_is_not_echoed():
+    with pytest.raises(ValueError) as e:
+        config.load_config(env={"ORION_LLM_BASE_URL": "http://[sk-secret]/v1"})
+    assert "sk-secret" not in str(e.value) and e.value.__suppress_context__
+
+
+def test_an_infinite_context_is_a_config_error(tmp_path):
+    (tmp_path / "orion.toml").write_text("[llm]\ncontext = inf\n")
+    with pytest.raises(ValueError, match="positive integer"):
+        config.load_config(env={})
+
+
 # ---------------------------------------------------------------- doctor
 
 
@@ -172,3 +207,50 @@ def test_docker_probe_has_a_timeout_and_reports_a_dead_daemon(monkeypatch):
     monkeypatch.setattr(doctor.shutil, "which", lambda name: "/usr/bin/docker")
     monkeypatch.setattr(doctor.subprocess, "run", hang)
     assert doctor._check_docker()[0] == "warn" and seen["timeout"] <= 10
+
+
+@pytest.mark.parametrize("body", ["[llm]\ncontext = inf\n", '[llm]\nbase_url = "https://api.example.com/v1"\n'])
+def test_doctor_config_failure_still_prints_every_line(probes, tmp_path, capsys, body):
+    (tmp_path / "orion.toml").write_text(body)
+    assert cli.main(["doctor"]) == 1
+    got = _lines(capsys.readouterr().out)
+    assert got["model"] == "fail" and got["remote"] == "fail"
+
+
+def test_doctor_survives_an_unexpected_config_error(probes, monkeypatch, capsys):
+    def boom():
+        raise RecursionError("sk-secret")
+    monkeypatch.setattr(doctor.llm_config, "load_config", boom)
+    assert cli.main(["doctor"]) == 1
+    out = capsys.readouterr().out
+    assert _lines(out)["model"] == "fail" and "sk-secret" not in out
+
+
+def test_doctor_masks_the_key_wherever_it_shows_up(probes, monkeypatch, capsys):
+    monkeypatch.setenv("ORION_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("ORION_LLM_BASE_URL", "http://localhost:1/v1")
+    monkeypatch.setenv("ORION_LLM_MODEL", "sk-secret")          # pasted into the wrong variable
+    monkeypatch.setenv("ORION_LLM_API_KEY", "sk-secret")
+    monkeypatch.setattr(doctor, "_check_joern", lambda: ("ok", "/j/sk-secret"))
+    assert cli.main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "sk-secret" not in out and out.count("***") == 2
+
+
+def test_doctor_masks_the_key_in_a_local_path(probes, monkeypatch, capsys):
+    monkeypatch.setenv("ORION_LLM_PATH", "models/sk-secret")
+    monkeypatch.setenv("ORION_LLM_API_KEY", "sk-secret")
+    assert cli.main(["doctor"]) == 1
+    out = capsys.readouterr().out
+    assert "sk-secret" not in out and "models/***" in out
+
+
+@pytest.mark.parametrize("url, cleartext", [("http://api.example.com/v1", True),
+                                            ("https://api.example.com/v1", False)])
+def test_doctor_warns_about_a_cleartext_remote_endpoint(probes, monkeypatch, capsys, url, cleartext):
+    monkeypatch.setenv("ORION_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("ORION_LLM_BASE_URL", url)
+    monkeypatch.setenv("ORION_LLM_MODEL", "big")
+    cli.main(["doctor"])
+    remote = next(line for line in capsys.readouterr().out.splitlines() if " remote " in line)
+    assert remote.startswith("warn") and ("cleartext" in remote) is cleartext

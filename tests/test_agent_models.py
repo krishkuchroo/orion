@@ -109,7 +109,10 @@ def test_http_error_has_status_and_a_short_body_without_the_key():
     assert msg.count("z") <= 300 and len(msg) < 400
 
 
-@pytest.mark.parametrize("reply", [b"<html>oops</html>", {"error": "no choices"}])
+@pytest.mark.parametrize("reply", [
+    b"<html>oops</html>", {"error": "no choices"},
+    *({"choices": [{"message": {"content": bad}}]} for bad in (5, ["a"], {"x": 1})),
+])
 def test_unreadable_reply_is_a_runtime_error(reply):
     m = models.OpenAICompatModel("http://x/v1", "m", opener=fake_opener(reply))
     with pytest.raises(RuntimeError, match="HTTP 200"):

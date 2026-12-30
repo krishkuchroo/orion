@@ -1,7 +1,7 @@
 """`orion doctor`: one `ok` / `warn` / `fail` line per thing Orion needs; exit 1 when any line fails.
 
 Every probe has a short timeout and `run` turns a raising probe into a `fail` line. The API key is never
-printed; endpoints are named by host only.
+printed (any occurrence of it is masked); endpoints are named by host only.
 """
 from __future__ import annotations
 
@@ -79,7 +79,9 @@ def _check_model(cfg: llm_config.ModelConfig) -> tuple[str, str]:
 def _check_remote(cfg: llm_config.ModelConfig) -> tuple[str, str]:
     if llm_config.is_remote(cfg):
         host = llm_config.host_of(cfg.base_url) or "an unreadable host"
-        return "warn", f"yes: code snippets will leave this machine for {host}"
+        clear = ("; plain http: the code and any API key are sent in cleartext"
+                 if urlsplit(cfg.base_url).scheme == "http" else "")
+        return "warn", f"yes: code snippets will leave this machine for {host}{clear}"
     return "ok", "no: prompts stay on this machine"
 
 
@@ -96,9 +98,15 @@ def run() -> int:
              _line("neo4j", _check_neo4j), _line("joern", _check_joern)]
     try:
         cfg = llm_config.load_config()
-    except (OSError, ValueError) as exc:   # load_config's messages never echo a configured value
-        lines.append(f"fail  model   {exc}")
+    except Exception as exc:  # noqa: BLE001 -- a bad config is a line, never a traceback
+        # load_config's own OSError/ValueError messages never echo a configured value; others might.
+        detail = str(exc) if isinstance(exc, (OSError, ValueError)) else f"check failed: {type(exc).__name__}"
+        lines += [f"fail  model   {detail}", "fail  remote  unknown: the model configuration did not load"]
     else:
         lines += [_line("model", _check_model, cfg), _line("remote", _check_remote, cfg)]
+    failed = any(line.startswith("fail") for line in lines)
+    key = os.environ.get("ORION_LLM_API_KEY", "").strip()
+    if key:   # a key pasted into another setting (model, path, ...) must not reach the terminal
+        lines = [line.replace(key, "***") for line in lines]
     print("\n".join(lines))
-    return 1 if any(line.startswith("fail") for line in lines) else 0
+    return 1 if failed else 0

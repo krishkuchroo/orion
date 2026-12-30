@@ -9,7 +9,9 @@
 | context_cap | `ORION_LLM_CONTEXT`  | `context`   | 8000                   |
 | api_key     | `ORION_LLM_API_KEY`  | refused     | none                   |
 
-The environment wins over the file. The API key comes from the environment only, so error messages here
+The environment wins over the file. `orion.toml` is read from the current directory, which may be an
+untrusted checkout, so a file may only name a LOCAL `base_url`: code leaves the machine only for a remote
+endpoint the user put in `ORION_LLM_BASE_URL`. The API key comes from the environment only, so error messages here
 never echo a configured value: a key pasted into the wrong setting must not reach a terminal or a log.
 """
 from __future__ import annotations
@@ -54,6 +56,11 @@ def _read_file(file: str | None) -> dict:
     if set(table) - set(_FILE_KEYS):
         # The unknown names are not printed: they are file content too.
         raise ValueError(f"{file}: unknown setting in [llm]; allowed: {', '.join(_FILE_KEYS)}")
+    url = table.get("base_url")
+    if isinstance(url, str) and url and not is_local_url(url):
+        # Refused even when the environment would override it; the URL itself is not echoed.
+        raise ValueError(f"{file}: [llm] base_url may only name a local endpoint; "
+                         "set a remote one in ORION_LLM_BASE_URL")
     return table
 
 
@@ -68,7 +75,7 @@ def load_config(env: Mapping = os.environ, file: str | None = None) -> ModelConf
         raise ValueError(f"ORION_LLM_PROVIDER / [llm] provider must be one of: {', '.join(PROVIDERS)}")
     try:
         context_cap = int(value("ORION_LLM_CONTEXT", "context", DEFAULT_CONTEXT_CAP))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):   # OverflowError: TOML `inf`
         context_cap = 0
     if context_cap < 1:
         raise ValueError("ORION_LLM_CONTEXT / [llm] context must be a positive integer")
@@ -79,7 +86,11 @@ def load_config(env: Mapping = os.environ, file: str | None = None) -> ModelConf
     for key, text in texts.items():
         if text is not None and not isinstance(text, str):
             raise ValueError(f"[llm] {key} must be a string")
-    if texts["base_url"] and "@" in urlsplit(texts["base_url"]).netloc:
+    try:
+        netloc = urlsplit(texts["base_url"] or "").netloc
+    except ValueError:   # its message quotes the URL
+        raise ValueError("the base URL is not a valid URL") from None
+    if "@" in netloc:
         raise ValueError("the base URL must not contain credentials; set ORION_LLM_API_KEY instead")
 
     api_key = (env.get("ORION_LLM_API_KEY") or "").strip() or None
