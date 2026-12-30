@@ -1,0 +1,14 @@
+{
+  "status": "draft",
+  "pattern": "unguarded_route",
+  "note": "The method and the class have no guard, and the case has no security configuration.",
+  "sources": [],
+  "sinks": [],
+  "flows": [],
+  "entry_points": [
+    {
+      "function": "listUsers",
+      "guarded": "false"
+    }
+  ]
+}

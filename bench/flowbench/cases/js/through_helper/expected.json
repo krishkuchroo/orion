@@ -1,0 +1,26 @@
+{
+  "status": "draft",
+  "pattern": "through_helper",
+  "note": "The handler gives the posted host to pingHost, which puts it in a shell command.",
+  "sources": [
+    {
+      "file": "app.js",
+      "line": 12
+    }
+  ],
+  "sinks": [
+    {
+      "file": "app.js",
+      "line": 8,
+      "category": "code_exec"
+    }
+  ],
+  "flows": [
+    {
+      "source_line": 12,
+      "sink_line": 8,
+      "expect": "flow"
+    }
+  ],
+  "entry_points": []
+}

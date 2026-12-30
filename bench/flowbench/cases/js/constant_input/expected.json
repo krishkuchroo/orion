@@ -1,0 +1,26 @@
+{
+  "status": "draft",
+  "pattern": "constant_input",
+  "note": "The SQL is a constant. The request value is only put in the JSON reply.",
+  "sources": [
+    {
+      "file": "app.js",
+      "line": 9
+    }
+  ],
+  "sinks": [
+    {
+      "file": "app.js",
+      "line": 10,
+      "category": "sql"
+    }
+  ],
+  "flows": [
+    {
+      "source_line": 9,
+      "sink_line": 10,
+      "expect": "no_flow"
+    }
+  ],
+  "entry_points": []
+}

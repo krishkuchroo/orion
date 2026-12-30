@@ -1,0 +1,26 @@
+{
+  "status": "draft",
+  "pattern": "direct",
+  "note": "The request parameter is pasted into the SQL in the same handler.",
+  "sources": [
+    {
+      "file": "ProductController.java",
+      "line": 19
+    }
+  ],
+  "sinks": [
+    {
+      "file": "ProductController.java",
+      "line": 21,
+      "category": "sql"
+    }
+  ],
+  "flows": [
+    {
+      "source_line": 19,
+      "sink_line": 21,
+      "expect": "flow"
+    }
+  ],
+  "entry_points": []
+}

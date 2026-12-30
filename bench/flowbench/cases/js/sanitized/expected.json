@@ -1,0 +1,27 @@
+{
+  "status": "draft",
+  "pattern": "sanitized",
+  "note": "The value reaches the SQL, but only after parseInt: the flow exists and sanitized should be true.",
+  "sources": [
+    {
+      "file": "app.js",
+      "line": 8
+    }
+  ],
+  "sinks": [
+    {
+      "file": "app.js",
+      "line": 9,
+      "category": "sql"
+    }
+  ],
+  "flows": [
+    {
+      "source_line": 8,
+      "sink_line": 9,
+      "expect": "flow",
+      "sanitized": true
+    }
+  ],
+  "entry_points": []
+}

@@ -1,0 +1,14 @@
+{
+  "status": "draft",
+  "pattern": "guarded_route",
+  "note": "requireLogin runs before the handler and stops anyone without a session.",
+  "sources": [],
+  "sinks": [],
+  "flows": [],
+  "entry_points": [
+    {
+      "function": "listUsers",
+      "guarded": "true"
+    }
+  ]
+}

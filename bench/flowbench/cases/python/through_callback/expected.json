@@ -1,0 +1,26 @@
+{
+  "status": "draft",
+  "pattern": "through_callback",
+  "note": "with_connection calls find, which closes over the query value and puts it in the SQL.",
+  "sources": [
+    {
+      "file": "app.py",
+      "line": 18
+    }
+  ],
+  "sinks": [
+    {
+      "file": "app.py",
+      "line": 21,
+      "category": "sql"
+    }
+  ],
+  "flows": [
+    {
+      "source_line": 18,
+      "sink_line": 21,
+      "expect": "flow"
+    }
+  ],
+  "entry_points": []
+}
