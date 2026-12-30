@@ -194,6 +194,36 @@ _SPRING_PACK = GuardPack(
 )
 
 
+# Reading a guard's NAME. A name is a guard only when every word in it is a guard word or one of
+# GUARD_GLUE: `requireAuth` and `isLoggedInMiddleware` are, `validateLogin` and `authRouter` are not. A name
+# that holds a guard word but fails that test may or may not protect the route: nobody claims either.
+GUARD_GLUE = frozenset({
+    "is", "has", "have", "be", "require", "required", "requires", "ensure", "ensures", "check", "checks", "verify",
+    "needs", "must", "only", "with", "by", "the", "a", "all", "valid", "user", "users", "request",
+    "middleware", "guard", "mw",
+})
+# These words also name data and login pages, so they need one of GUARD_DEMANDS: `isAdmin`, not `admin`.
+GUARD_WEAK = frozenset({"login", "admin", "role", "session", "token", "passport"})
+GUARD_DEMANDS = frozenset({
+    "is", "has", "have", "be", "require", "required", "requires", "ensure", "ensures", "check", "checks", "verify",
+    "needs", "must", "only",
+})
+# Words that turn a guard's meaning round or name something else: `isNotLoggedIn`, `optionalAuth`, `loginLimiter`.
+GUARD_QUALIFIERS = frozenset({
+    "not", "no", "non", "un", "if", "optional", "maybe", "skip", "guest", "anonymous", "public", "limit", "limiter",
+    "csrf", "redirect",
+})
+# The same, in a guard's arguments: `jwt_required(optional=True)`, `authenticate('anonymous')`.
+GUARD_OPTIONAL_ARGS = frozenset({"optional", "maybe", "skip", "guest", "anonymous", "public"})
+# Words of middleware that may well protect a route, though no pack lists it: `ensureUser`, `restrictTo`.
+GUARD_DOUBTS = frozenset({
+    "access", "account", "acl", "allow", "allowed", "can", "check", "credential", "credentials", "deny", "ensure",
+    "gate", "guard", "guarded", "identity", "key", "member", "only", "owner", "policy", "private", "privilege",
+    "protect", "protected", "require", "required", "restrict", "restricted", "scope", "secure", "secured",
+    "security", "signed", "user", "verified", "verify",
+})
+
+
 def _marker_text(path: Path) -> str:
     """A marker file's text, or "" if it is missing or unreadable."""
     try:

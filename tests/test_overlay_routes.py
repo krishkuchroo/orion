@@ -113,8 +113,8 @@ def test_an_entry_point_handler_gets_both_edges_from_one_guard(express_repo):
 
 
 @pytest.mark.parametrize("name, code, want", [
-    # The registration's own middleware decides, whatever its handler is.
-    ("get", 'app.get("/x", isAuth, make(1))', ("GET", "/x", "true")),
+    # Any part that is not a recognised shape makes the whole registration unknown.
+    ("get", 'app.get("/x", isAuth, make(1))', ("GET", "/x", "unknown")),
     ("get", 'app.get("/x", ctl.gone)', ("GET", "/x", "false")),
     ("get", 'app.get("/x", requireAuth(ctl.show))', ("GET", "/x", "true")),
     ("get", 'app.get("/x", wrap(ctl.show))', ("GET", "/x", "unknown")),         # `wrap` may be a guard
@@ -122,8 +122,22 @@ def test_an_entry_point_handler_gets_both_edges_from_one_guard(express_repo):
     ("use", 'app.use("/admin", adminRouter)', (None, "/admin", "unknown")),     # its own routes may be guarded
     ("use", 'app.use("/admin", isAdmin, adminRouter)', (None, "/admin", "true")),
     ("get", 'adminRouter.route("/x").get(ctl.show)', ("GET", "/x", "false")),
-    # Cut off at about 1000 characters: what is visible counts, the rest is unknown.
-    ("get", 'app.get("/x", isAuth, (req, res) => { const a = "b...', ("GET", "/x", "true")),
+    # The handler's own name is not a guard, whatever it says (C1).
+    ("post", "router.post('/login', authController.login)", ("POST", "/login", "false")),
+    ("post", "router.post('/login', authController.login.bind(authController))", ("POST", "/login", "unknown")),
+    ("post", "router.post('/login', authController.login())", ("POST", "/login", "unknown")),
+    ("post", "router.post('/login', sessionHandler.create(db))", ("POST", "/login", "unknown")),
+    ("post", "router.post('/login', loginHandler(config.db))", ("POST", "/login", "unknown")),
+    ("use", "app.use('/s', session({ secret: 'x' }))", (None, "/s", "unknown")),
+    ("get", "app.get('/me', isAuthenticated)", ("GET", "/me", "unknown")),
+    # An `.all` before a verb in the chain runs first.
+    ("get", "router.route('/x').all(requireAuth).get(ctl.show)", ("GET", "/x", "unknown")),
+    # A comment is not part of the argument after it.
+    ("get", "app.get('/x', /* isAuth, */ ctl.show)", ("GET", "/x", "false")),
+    ("get", "app.get('/x', // isAuth,\n  ctl.show)", ("GET", "/x", "false")),
+    ("get", "app.get('/x', /* staff */ isAuth, ctl.show)", ("GET", "/x", "true")),
+    # Cut off at about 1000 characters: the handler is not in sight.
+    ("get", 'app.get("/x", isAuth, (req, res) => { const a = "b...', ("GET", "/x", "unknown")),
     ("get", 'app.get("/x", (req, res) => { const a = par...', ("GET", "/x", "unknown")),
 ])
 def test_route_shapes(express_repo, name, code, want):
@@ -141,11 +155,127 @@ def test_route_shapes(express_repo, name, code, want):
     ("get", "app.get('/x', { json: true })", "<unknownFullName>"),
     ("get", "needle.get(url, cb)", "needle:get"),
     ("all", "Promise.all([a, b])", "Promise.all"),
+    # These install protection for what follows; they serve nothing.
+    ("use", "router.use('/api', requireAuth)", "<unknownFullName>"),
+    ("use", "router.use('/api', requireAuth({ strict: true }))", "<unknownFullName>"),
+    ("all", "app.all('/api/*', requireAuth)", "<unknownFullName>"),
 ])
 def test_calls_that_are_not_registrations_make_no_route(express_repo, name, code, full):
     e = Env()
     e.call(name, code, full=full)
     assert _routes(_plan(e, express_repo)) == []
+
+
+def test_guards_never_take_the_handlers_name(express_repo):
+    e = Env()
+    login = e.method("a.js::login", "login", "a.js")
+    e.call("post", "router.post('/login', authController.login.bind(authController))")
+    plan = _plan(e, express_repo)
+    assert _guards(plan) == [] and _rows(plan) == [("POST", "/login", "unknown", login, [])]
+    assert _entry(plan, login)["guarded"] == "unknown"
+
+
+def test_use_makes_no_claim_about_the_guard_it_installs(express_repo):
+    e = Env()
+    guard = e.method("a.js::requireAuth", "requireAuth", "a.js")
+    show = e.method("a.js::show", "show", "a.js")
+    e.call("use", "router.use('/api', requireAuth)", line=1)
+    e.call("use", "router.use('/s', show)", line=2)
+    plan = _plan(e, express_repo)
+    assert _rows(plan) == [(None, "/s", "unknown", show, [])]
+    assert _entry(plan, guard)["guarded"] == _entry(plan, show)["guarded"] == "unknown"
+
+
+def test_every_verb_of_a_chain_is_a_route(express_repo):
+    e = Env()
+    fulls = [e.method(f"u.js::{n}", n, "u.js") for n in ("list", "create", "remove")]
+    text = "router.route('/x').get(users.list)"
+    e.call("get", text)
+    text += ".post(isAuth, users.create)"
+    e.call("post", text)
+    e.call("delete", text + ".delete(isAdmin, users.remove)")
+    assert sorted(_rows(_plan(e, express_repo)), key=str) == [
+        ("DELETE", "/x", "true", fulls[2], ["isAdmin"]), ("GET", "/x", "false", fulls[0], []),
+        ("POST", "/x", "true", fulls[1], ["isAuth"])]
+    two = Env()
+    two.call("get", "router.route('/y').get(users.list)")
+    two.call("post", "router.route('/y').get(users.list).post(users.create)")
+    assert sorted(r[:3] for r in _rows(_plan(two, express_repo))) == [("GET", "/y", "false"), ("POST", "/y", "false")]
+
+
+def test_two_routes_on_one_line(express_repo):
+    e = Env()
+    e.call("get", "app.get('/a', isAuth, ctl.a)")
+    e.call("get", "app.get('/b', ctl.b)")
+    plan = _plan(e, express_repo)
+    assert [r[1:3] for r in _rows(plan)] == [("/a", "true"), ("/b", "false")]
+    assert len({r["uid"] for r in _routes(plan)}) == 2
+
+
+def _assign(e, code, path, line):
+    e.call("<operator>.assignment", code, path, line, full="<operator>.assignment")
+
+
+@pytest.mark.parametrize("rival", [
+    "function", "this.show = function show(req, res) { }", "exports.show = asyncHandler(async (q, r) => { })",
+    "exports.show = other"])
+def test_every_function_of_that_name_is_a_rival(express_repo, rival):
+    e = Env()
+    _property(e, "dao.js", "show", 5, "dao.js::D:<lambda>0")
+    if rival == "function":
+        e.method("ctl.js::show", "show", "ctl.js", 3, entry=False)
+    else:
+        _assign(e, rival, "ctl.js", 3)
+    e.call("get", "app.get('/x', ctl.show)")
+    assert _rows(_plan(e, express_repo))[0][3] is None
+
+
+def test_an_entry_point_does_not_win_over_a_plain_function(express_repo):
+    e = Env()
+    save = e.method("dao.js::save", "save", "dao.js")
+    e.method("ctl.js::save", "save", "ctl.js", entry=False)
+    e.call("get", "app.get('/x', ctl.save)")
+    plan = _plan(e, express_repo)
+    assert _handled(plan) == {} and _entry(plan, save)["guarded"] == "unknown"
+
+
+@pytest.mark.parametrize("alias", ["exports.show = show", "this.show = this.show.bind(this)"])
+def test_an_alias_of_the_function_is_not_a_rival(express_repo, alias):
+    e = Env()
+    show = e.method("ctl.js::show", "show", "ctl.js", 3)
+    _assign(e, alias, "ctl.js", 9)
+    e.call("get", "app.get('/x', ctl.show)")
+    assert _rows(_plan(e, express_repo)) == [("GET", "/x", "false", show, [])]
+
+
+@pytest.mark.parametrize("given, code, want", [
+    ("const chain = [isAuth, load]", "app.get('/x', chain, ctl.show)", "unknown"),
+    ("const auth = [optional, load]", "app.get('/x', auth, ctl.show)", "unknown"),
+    ("const isAuth = strict ? check : skip", "app.get('/x', isAuth, ctl.show)", "unknown"),
+    ("const pre = auth.requireLogin", "app.get('/x', pre, ctl.show)", "unknown"),
+    ("const requireAuth = jwt({ secret, credentialsRequired: false })", "app.get('/x', requireAuth, ctl.show)", "unknown"),
+    ("const requireAuth = jwt({ secret })", "app.get('/x', requireAuth, ctl.show)", "true"),
+    ("const isLoggedIn = handler.isLoggedInMiddleware", "app.get('/x', isLoggedIn, ctl.show)", "true"),
+    ("const isAuth = require('./auth').isAuth", "app.get('/x', isAuth, ctl.show)", "true"),
+    ("const show = requireAuth(async (q, r) => { })", "app.get('/x', show)", "unknown"),
+    ("exports.show = requireAuth(async (q, r) => { })", "app.get('/x', ctl.show)", "unknown"),
+    ("const load = (q, r, n) => { n() }", "app.get('/x', load, ctl.show)", "false"),
+])
+def test_what_a_name_was_given_counts(express_repo, given, code, want):
+    e = Env()
+    _assign(e, given, "routes.js", 1)
+    e.call("get", code, "routes.js", 5)
+    assert [r[2] for r in _rows(_plan(e, express_repo))] == [want]
+
+
+@pytest.mark.parametrize("value", ["(req, res) => { }", "function show(req, res) { }"])
+def test_an_exported_handler_is_one_candidate(express_repo, value):
+    """Joern gives the function of `exports.show = (req, res) => {...}` the name `show`."""
+    e = Env()
+    show = e.method("users.js::show", "show", "users.js", 3)
+    _assign(e, f"exports.show = {value}", "users.js", 3)
+    e.call("get", "app.get('/x', users.show)")
+    assert _rows(_plan(e, express_repo)) == [("GET", "/x", "false", show, [])]
 
 
 def test_no_pack_no_routes(tmp_path):
@@ -185,9 +315,9 @@ def test_spring_routes(spring_repo):
     e = Env()
     e.method("A.save", "save", "A.java", 10)
     e.method("A.list", "list", "A.java", 20, entry=False)
-    e.annotations = {"A.save": ["PostMapping", "PreAuthorize"], "A.list": ["GetMapping"]}
+    e.annotations = {"A.save": ["PostMapping", "RolesAllowed"], "A.list": ["GetMapping"]}
     assert _rows(_plan(e, spring_repo, profiles.GENERIC)) == [
-        ("POST", None, "true", "A.save", ["PreAuthorize"]), ("GET", None, "false", "A.list", [])]
+        ("POST", None, "true", "A.save", ["RolesAllowed"]), ("GET", None, "false", "A.list", [])]
 
 
 # ─────────────────────────────── counts and flows ───────────────────────────────

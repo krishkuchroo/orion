@@ -410,7 +410,7 @@ def test_an_inline_middleware_is_not_the_handler_of_an_unresolved_route(express_
 
 
 @pytest.mark.parametrize("middleware, guard", [
-    ("isLoggedIn", True), ("requireAuth", True), ("checkPermissions", True), ("OAuth.check", True),
+    ("isLoggedIn", True), ("requireAuth", True), ("checkPermissions", True),
     ("passport.authenticate('x')", True), ("ensure_authenticated", True), ("isJWTValid", True),
     ("requireRole('editor')", True), ("authorize(['a'])", True), ("mw.authorization", True),
     ("loadAuthor", False), ("rateLimit({message: 'login later'})", False), ("validate({token: String})", False),
@@ -421,6 +421,32 @@ def test_guard_words_match_whole_words_of_the_callee(express_repo, middleware, g
     e.method("a.js::show", "show", "a.js")
     e.call("get", f"app.get('/x', {middleware}, show)")
     assert _entry(_plan(e, express_repo), "a.js::show")["guarded"] == ("true" if guard else "false")
+
+
+@pytest.mark.parametrize("middleware", [
+    # the guard word is not in the last segment
+    "authController.validate", "OAuth.check", "passport.initialize()",
+    # a word that turns the meaning round, or names something else
+    "loginLimiter", "optionalAuth", "redirectIfAuthenticated", "isNotLoggedIn", "csrfToken", "auth.optional",
+    "validateLogin", "loadSession", "session({ secret })",
+    # a guard told to let everyone in
+    "passport.authenticate(['jwt', 'anonymous'])", "jwt({ secret, credentialsRequired: false })",
+    "authorizedOnly({ enabled: false })", "authAny",
+    # sounds like protection, but no pack lists it
+    "ensureUser", "restrictTo('admin')",
+    # names that cannot be read
+    "require('./auth').isLoggedIn", "mw['isAuth']", "(isAuth)", "new Auth().check", "...before", "strict ? isAuth : skip",
+    "(q, r, n) => check(q) && n()", "function mw(q, r, n) { n() }", "makeAuth()()", "isAuth.bind(this)",
+])
+def test_middleware_that_may_be_a_guard_is_unknown(express_repo, middleware):
+    e = Env()
+    e.method("a.js::show", "show", "a.js")
+    e.call("get", f"app.get('/x', {middleware}, show)")
+    e.call("get", f"app.get('/y', isAuth, {middleware}, show)", line=2)      # the whole registration is unknown
+    plan = _plan(e, express_repo)
+    assert _entry(plan, "a.js::show")["guarded"] == "unknown"
+    assert {p["guarded"] for label, p in plan.nodes if label == "Route"} == {"unknown"}
+    assert {g["name"] for g in _guards(plan)} == {"isAuth"}
 
 
 # ─────────────────────────────── guards: decorators ───────────────────────────────
@@ -494,7 +520,7 @@ def test_an_unknown_decorator_is_unknown_and_a_known_harmless_one_is_not(django_
         e.call("path", f"path('{path}', {view})", "urls.py", i + 1)
     plan = _plan(e, django_repo, profiles.GENERIC)
     assert {f: (_entry(plan, f)["guarded"], _entry(plan, f)["route"]) for f in (custom, plain, both, wrapped)} == {
-        custom: ("unknown", "t"), plain: ("false", "h"), both: ("true", "b"), wrapped: ("false", "w")}
+        custom: ("unknown", "t"), plain: ("false", "h"), both: ("unknown", "b"), wrapped: ("false", "w")}
 
 
 def test_an_unknown_flask_decorator_counts_only_below_the_route(flask_repo):
@@ -504,6 +530,39 @@ def test_an_unknown_flask_decorator_counts_only_below_the_route(flask_repo):
     twice = _decorated(e, "app.py", "twice", 32, ["app.route('/1')", "app.route('/2')"])
     plan = _plan(e, flask_repo, profiles.GENERIC)
     assert [_entry(plan, f)["guarded"] for f in (below, above, twice)] == ["unknown", "false", "false"]
+
+
+@pytest.mark.parametrize("blueprint", ["auth", "auth_bp"])
+def test_a_blueprint_called_auth_is_not_a_guard(flask_repo, blueprint):
+    e = Env()
+    login = _decorated(e, "app.py", "login", 12, [f"{blueprint}.route('/login')", f"{blueprint}.route('/signin')"])
+    plan = _plan(e, flask_repo, profiles.GENERIC)
+    assert _entry(plan, login)["guarded"] == "false" and _guards(plan) == []
+
+
+@pytest.mark.parametrize("decorator, guarded", [
+    ("jwt_required()", "true"), ("jwt_required(optional=True)", "unknown"), ("auth.login_required", "true"),
+    ("roles_required('admin')", "true"), ("decorators[0]", "unknown"), ("auth.verify_password", "unknown"),
+])
+def test_flask_decorator_shapes(flask_repo, decorator, guarded):
+    e = Env()
+    show = _decorated(e, "app.py", "show", 12, ["app.route('/x')", decorator])
+    assert _entry(_plan(e, flask_repo, profiles.GENERIC), show)["guarded"] == guarded
+
+
+def test_django_wrapper_options_and_rebound_views(django_repo):
+    e = Env()
+    show = e.method("v.py:<module>.show", "show", "v.py", 12)
+    kept = e.method("v.py:<module>.kept", "kept", "v.py", 22)
+    e.call("<operator>.assignment", "kept = def kept(...)", "v.py", 22, full="<operator>.assignment")
+    late = e.method("v.py:<module>.late", "late", "v.py", 32)
+    e.call("<operator>.assignment", "late = def late(...)", "v.py", 32, full="<operator>.assignment")
+    e.call("<operator>.assignment", "late = login_required(late)", "v.py", 40, full="<operator>.assignment")
+    e.call("path", "path('s', login_required(views.show, login_url = '/x'))", "urls.py", 1)
+    e.call("path", "path('k', views.kept)", "urls.py", 2)
+    e.call("path", "path('l', views.late)", "urls.py", 3)
+    plan = _plan(e, django_repo, profiles.GENERIC)
+    assert [_entry(plan, f)["guarded"] for f in (show, kept, late)] == ["true", "false", "unknown"]
 
 
 # ─────────────────────────────── untrusted text ───────────────────────────────
@@ -534,17 +593,20 @@ def test_deep_wrapping_is_unknown_and_cheap(django_repo):
 # ─────────────────────────────── guards: annotations ───────────────────────────────
 def test_spring_annotations(spring_repo):
     e = Env()
-    for i, name in enumerate(("save", "list", "bare", "any"), 1):
+    for i, name in enumerate(("save", "list", "bare", "any", "pre", "own"), 1):
         e.method(f"A.{name}", name, "A.java", i * 10)
-    e.annotations = {"A.save": ["PostMapping", "PreAuthorize"], "A.list": ["GetMapping"],
-                     "A.bare": ["PreAuthorize"], "A.any": ["RequestMapping"]}
+    e.annotations = {"A.save": ["PostMapping", "RolesAllowed"], "A.list": ["GetMapping", "ResponseBody"],
+                     "A.bare": ["RolesAllowed"], "A.any": ["RequestMapping"],
+                     "A.pre": ["GetMapping", "PreAuthorize"], "A.own": ["GetMapping", "AdminOnly"]}
     plan = _plan(e, spring_repo, profiles.GENERIC)
     assert {n: tuple(_entry(plan, f"A.{n}")[k] for k in ("guarded", "route", "http_method"))
-            for n in ("save", "list", "bare", "any")} == {
+            for n in ("save", "list", "bare", "any", "pre", "own")} == {
         "save": ("true", None, "POST"), "list": ("false", None, "GET"),
-        "bare": ("unknown", None, None), "any": ("false", None, None)}
+        "bare": ("unknown", None, None), "any": ("false", None, None),
+        # `@PreAuthorize("permitAll()")` lets everyone in, and the envelope has no annotation arguments.
+        "pre": ("unknown", None, "GET"), "own": ("unknown", None, "GET")}
     assert [(g["name"], g["kind"], g["file_path"], g["line"]) for g in _guards(plan)] == [
-        ("PreAuthorize", "annotation", "A.java", 10)]
+        ("RolesAllowed", "annotation", "A.java", 10)]
 
 
 # ─────────────────────────────── the plan as a whole ───────────────────────────────
