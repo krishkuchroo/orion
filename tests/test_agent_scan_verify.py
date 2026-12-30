@@ -95,6 +95,12 @@ def test_running_out_of_steps_is_inconclusive(ctx):
     assert v.decision == "INCONCLUSIVE" and "steps" in v.reason
 
 
+def test_a_model_that_fails_on_its_last_turn_is_an_error_not_inconclusive(ctx):
+    budget = dataclasses.replace(ver.VERIFY_BUDGET, max_steps=2)
+    v = verify(scripted([READ_ROUTE, READ_ROUTE, RuntimeError("metal OOM")]), ctx, LEAD, budget=budget)
+    assert v.decision == "ERROR" and "metal OOM" in v.reason
+
+
 def test_a_stop_is_an_error_never_a_confirm(ctx):
     assert verify(scripted([READ_ROUTE, CONFIRM_CITING_ROUTE_42]), ctx, LEAD, should_stop=lambda: True).decision == "ERROR"
 

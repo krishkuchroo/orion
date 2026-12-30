@@ -23,6 +23,7 @@ VERIFY_BUDGET = Budget(max_steps=6, max_missteps=3, reply_tokens=400, result_cha
 DECISIONS = ("CONFIRM", "REJECT", "INCONCLUSIVE")
 _TEXT_CHARS = 2000
 _ENTRY_ROWS = 1000
+_NO_ENDING = "the model did not end properly"       # how `loop.run` starts the error of a run with no usable final
 # A claim that a guard is missing. Checked against the graph's own value, because a model reads "unknown" as "unguarded".
 _SAYS_NO_GUARD = re.compile(
     r"\bunguarded\b|\bunauthenticated\b|\b(?:no|without|missing|lacks?|lacking|absent)\s+(?:an?\s+|any\s+|the\s+)?"
@@ -75,7 +76,9 @@ def verify(model, ctx: ToolContext, lead: Lead, *, budget: Budget = VERIFY_BUDGE
     if result.stopped:
         return Verdict(lead, "ERROR", "the check was stopped before it gave a verdict")
     if result.final is None:
-        if len(result.steps) >= budget.max_steps:
+        # Only a model that answered, but never with a verdict, is INCONCLUSIVE. A model call that failed is an ERROR,
+        # also when it failed on the last turn.
+        if len(result.steps) >= budget.max_steps and (result.error or "").startswith(_NO_ENDING):
             return Verdict(lead, "INCONCLUSIVE", f"the check used all {budget.max_steps} of its steps without a verdict")
         return Verdict(lead, "ERROR", result.error or "the check gave no verdict")
 

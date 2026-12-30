@@ -388,7 +388,7 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
         if args.judge_model:
             signals = _judge_signals(agent_scan, _log_step)
 
-        on_event(_event("discover", "start", shape="AG",
+        on_event(_event("discover", "tool", shape="AG",       # the engine itself writes the start event
                         detail=f"agent scan: opening the model ({node_count} nodes, engine=agent)"))
         try:
             model = _open_agent_model(args.repo, on_event)
@@ -418,18 +418,29 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
         incomplete: list[str] = []
 
         def judge_event(e: dict) -> None:
-            if e.get("event") == "error" or (e.get("event") == "warn" and "stop requested" in (e.get("detail") or "")):
+            # Any trouble at all means some flow may not have been judged: an error, a warning (a case that did
+            # not fit, a stop), or a step that reports an error in its text.
+            if e.get("event") in ("error", "warn") or "[error" in (e.get("detail") or ""):
                 incomplete.append(e.get("detail") or "")
             # Its start, lead and done are steps of this scan's discovery, not the scan's own.
             kind = e.get("event") if e.get("event") in ("warn", "error", "timing") else "tool"
             on_event({**e, "event": kind, "lead": None, "detail": f"judge model: {e.get('detail') or ''}"})
 
         on_event(_event("discover", "tool", shape="AG", detail=f"judge model: loading {args.judge_model}"))
-        judge = _load_lm_model(args.judge_model)
+        try:
+            judge = _load_lm_model(args.judge_model)
+        except Exception as exc:  # noqa: BLE001 -- a wrong path is a refusal, not a traceback
+            raise agent_scan.EngineRefused(
+                f"the judge model could not be loaded from {args.judge_model} ({type(exc).__name__}: {exc})") from None
+
+        def judge_step(step) -> None:
+            if isinstance(step, dict) and step.get("error"):
+                incomplete.append(str(step["error"]))
+            log_step({**step, "pass": "judge"})
+
         try:
             leads = lm_engine_mod.discover_lm(scan_id, args.repo, judge_event, profile=profile, model=judge,
-                                              max_flows=args.max_flows,
-                                              on_step=lambda step: log_step({**step, "pass": "judge"}))
+                                              max_flows=args.max_flows, on_step=judge_step)
         finally:
             unload = getattr(judge, "unload", None)
             if callable(unload):
@@ -444,8 +455,8 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
         flagged = sum(v == "flagged" for v in signals.values())
         on_event(_event("discover", "tool", shape="AG",
                         detail=f"judge model: flagged {flagged} of {len(signals)} flows it gave a signal for"
-                               + ("" if not incomplete else "; its pass had errors, so flows it did not flag "
-                                                             "carry no signal")))
+                               + ("" if not incomplete else "; its pass had errors or warnings, so flows it did "
+                                                             "not flag carry no signal")))
         return signals
     # ---- end agent scan engine ------------------------------------------------------------------
 

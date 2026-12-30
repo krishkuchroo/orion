@@ -144,22 +144,51 @@ def test_judge_model_is_unloaded_before_the_agent_model_opens(env, monkeypatch):
     assert all(v.lead.shape == "AG" for v in env.verdicts)
 
 
-def test_a_judge_pass_with_errors_gives_no_not_flagged_signal(env, monkeypatch):
+def _judge(monkeypatch, discover_lm):
     import orion.graphdb as graphdb
     from orion.agent import tools
     from orion.lm import engine as lm_engine
-
-    def discover_lm(scan_id, repo_path, on_event, **kw):
-        on_event({"ts": "t", "phase": "discover", "shape": "LM", "lead": None, "turn": 2, "event": "error", "detail": "batch 2 failed"})
-        return [LEAD]
     rows = [{"flow_id": "F0", "source_uid": "s1", "sink_uid": "k1"}, {"flow_id": "F1", "source_uid": "s2", "sink_uid": "k2"}]
     monkeypatch.setattr(cli, "_load_lm_model", lambda path: object())
     monkeypatch.setattr(lm_engine, "discover_lm", discover_lm)
     monkeypatch.setattr(graphdb, "GraphDB", lambda: type("D", (), {"close": lambda self: None})())
     monkeypatch.setattr(tools, "call", lambda ctx, name, args: {"rows": rows, "row_count": 2, "truncated": False})
+
+
+def _lm_event(event, detail, turn=2):
+    return {"ts": "t", "phase": "discover", "shape": "LM", "lead": None, "turn": turn, "event": event, "detail": detail}
+
+
+@pytest.mark.parametrize("trouble", [
+    lambda on_event, on_step: on_event(_lm_event("error", "batch 2 failed")),
+    lambda on_event, on_step: on_event(_lm_event("warn", "context_overflow: the case does not fit")),
+    lambda on_event, on_step: on_event(_lm_event("tool", "forced_final [error: not valid JSON]")),
+    lambda on_event, on_step: on_step({"kind": "forced_final", "error": "not valid JSON"}),
+])
+def test_a_judge_pass_with_any_trouble_gives_no_not_flagged_signal(env, monkeypatch, trouble):
+    """A flow the judge may not have judged gets no signal: a failed call is never passed on as an opinion."""
+    def discover_lm(scan_id, repo_path, on_event, **kw):
+        trouble(on_event, kw["on_step"])
+        return [LEAD]
+    _judge(monkeypatch, discover_lm)
     assert cli.main(["scan", str(env.repo), "--scan-id", "p", "--engine", "agent", "--judge-model", "/m", "--quiet"]) == 0
     assert env.run["lm_signals"] == {"F0": "flagged"}
-    assert any(e["event"] == "error" and "batch 2 failed" in e["detail"] for e in env.events)
+
+
+def test_a_judge_model_that_cannot_be_loaded_exits_1_without_a_traceback(env, monkeypatch, capsys):
+    _judge(monkeypatch, lambda *a, **k: [])
+
+    def no_model(path):
+        raise FileNotFoundError("no such model folder")
+    monkeypatch.setattr(cli, "_load_lm_model", no_model)
+    assert cli.main(["scan", str(env.repo), "--scan-id", "p", "--engine", "agent", "--judge-model", "/m", "--quiet"]) == 1
+    assert "judge model could not be loaded" in capsys.readouterr().err and "open agent model" not in env.order
+
+
+def test_the_scan_has_one_discover_start(env):
+    """The engine writes the start event; the CLI's own notes are tool events."""
+    assert cli.main(["scan", str(env.repo), "--engine", "agent", "--quiet"]) == 0
+    assert not [e for e in env.events if (e["phase"], e["event"]) == ("discover", "start")]     # the engine is stubbed
 
 
 def test_refused_engine_exits_1_with_the_reason(env, monkeypatch, tmp_path, capsys):

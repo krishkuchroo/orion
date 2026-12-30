@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 from dataclasses import replace
 
 from ...contracts import Lead, OnEvent, ProgressEvent, Verdict
@@ -26,6 +27,7 @@ SHAPE = "AG"
 _SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".orion"}
 _MAX_FILES = 200_000
 _DETAIL_CHARS = 300
+_CWE_NUMBER = re.compile(r"^\s*(?:CWE[-\s_]*)?0*(\d+)", re.IGNORECASE)
 
 
 class EngineRefused(RuntimeError):
@@ -61,30 +63,40 @@ def repo_files(repo_path: str) -> set[str]:
     return out
 
 
+def _cwe(text: str | None) -> str:
+    """The number of a CWE however the model wrote it ("CWE-89", "cwe-089: SQL injection", "89"); else the text."""
+    found = _CWE_NUMBER.search(text or "")
+    return found[1] if found else (text or "").strip().upper()
+
+
 def _keys(lead: Lead) -> list[tuple]:
     keys: list[tuple] = []
-    if lead.source_uid and lead.sink_uid:
-        keys.append(("flow", lead.source_uid, lead.sink_uid))
     if lead.file and lead.line is not None:
-        keys.append(("place", lead.file, lead.line, (lead.cwe or "").strip().upper()))
+        keys.append(("place", lead.file, lead.line, _cwe(lead.cwe)))
+        if lead.source_uid and lead.sink_uid:
+            keys.append(("flow", lead.source_uid, lead.sink_uid, lead.file, lead.line))
     keys.append(("text", lead.shape, (lead.text or "")[:80]))
     return keys
 
 
 def _first_of_each(leads: list[Lead]) -> list[Lead]:
-    seen: set[tuple] = set()
+    seen: set[tuple] = set()        # the keys of the leads that were kept
     kept = []
     for lead in leads:
         keys = _keys(lead)
         if not seen.intersection(keys):
             kept.append(lead)
-        seen.update(keys)
+            seen.update(keys)
     return kept
 
 
 def dedup(leads: list[Lead]) -> list[Lead]:
-    """The first of any leads that share a flow (source_uid and sink_uid, both set), a place (file, line and cwe)
-    or a shape and the first 80 characters of their text; `index` is renumbered from 0."""
+    """The first of any leads that share a place (file, line and CWE number), a flow and a place (source_uid,
+    sink_uid, file and line, whatever the CWE), or a shape and the first 80 characters of their text; `index` is
+    renumbered from 0.
+
+    The flow alone does not make two leads one: every lead of a flow item carries that flow's endpoints, and one
+    flow can show two different flaws at two places."""
     return [replace(lead, index=i) for i, lead in enumerate(_first_of_each(leads))]
 
 

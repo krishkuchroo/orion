@@ -82,15 +82,34 @@ def test_flow_and_entry_reaching_one_bug_report_it_once():
     assert len(kept) == 1 and kept[0].text == LEAD_FROM_FLOW.text
 
 
-def test_dedup_keeps_the_first_by_flow_then_place_then_text_and_renumbers():
-    same_flow = dataclasses.replace(LEAD_FROM_FLOW, text="worded differently", line=50)
+def test_dedup_keeps_the_first_by_place_then_text_and_renumbers():
+    same_place_other_words = dataclasses.replace(LEAD_FROM_FLOW, text="worded differently", cwe="CWE-79")
     same_text = dataclasses.replace(OTHER, file="x.js", line=9)
     other_cwe = dataclasses.replace(SAME_PLACE_FROM_ENTRY, cwe="CWE-79", text="xss in the same line")
     no_place = Lead(0, "AG", "no place given", "e", "LOW")
-    kept = engine.dedup([OTHER, LEAD_FROM_FLOW, same_flow, same_text, other_cwe, no_place, no_place])
+    kept = engine.dedup([OTHER, LEAD_FROM_FLOW, same_place_other_words, same_text, other_cwe, no_place, no_place])
     assert [k.text for k in kept] == [OTHER.text, LEAD_FROM_FLOW.text, other_cwe.text, no_place.text]
     assert [k.index for k in kept] == [0, 1, 2, 3]
     assert engine.dedup([]) == []
+
+
+def test_two_different_bugs_on_one_flow_are_both_kept():
+    """Every lead of a flow item carries the flow's endpoints, so the flow alone does not make two leads one."""
+    xss = dataclasses.replace(LEAD_FROM_FLOW, text="the reply echoes the input", file="app.js", line=7, cwe="CWE-79")
+    assert [k.text for k in engine.dedup([LEAD_FROM_FLOW, xss])] == [LEAD_FROM_FLOW.text, xss.text]
+
+
+def test_a_dropped_lead_does_not_shadow_a_later_one():
+    # Same text as the first lead, so it is dropped; its place must not count as taken.
+    dropped = dataclasses.replace(LEAD_FROM_FLOW, source_uid=None, sink_uid=None, file="b.js", line=2, cwe="CWE-79")
+    later = Lead(0, "AG", "another bug entirely", "e", "LOW", file="b.js", line=2, cwe="CWE-79")
+    assert [k.text for k in engine.dedup([LEAD_FROM_FLOW, dropped, later])] == [LEAD_FROM_FLOW.text, later.text]
+
+
+@pytest.mark.parametrize("cwe", ["CWE-89: SQL Injection", "cwe-089", "89", "CWE 89", "Cwe-89 (sqli)"])
+def test_one_cwe_written_two_ways_is_one_place(cwe):
+    assert len(engine.dedup([LEAD_FROM_FLOW, dataclasses.replace(SAME_PLACE_FROM_ENTRY, cwe=cwe)])) == 1
+    assert len(engine.dedup([LEAD_FROM_FLOW, dataclasses.replace(SAME_PLACE_FROM_ENTRY, cwe="CWE-79")])) == 2
 
 
 # ─────────────────────────────── run ───────────────────────────────
