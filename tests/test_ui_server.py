@@ -139,7 +139,8 @@ def env(tmp_path, monkeypatch):
         pass
     e = Env()
     e.db, e.scans = FakeDB(), FakeScans()
-    e.model = FakeModel(["It runs exec at pkg/a.go:9."])
+    e.model = FakeModel(['{"action":"read_code","file":"pkg/a.go","start":9,"end":9}',
+                         json.dumps({"action": "final", "answer": "It runs exec at pkg/a.go:9."})])
     e.slot = chat.ModelSlot(str(models / "orion-lm-base"), loader=lambda path: e.model)
     e.store = RunStore([str(tmp_path / "runs")], os.path.join(ROOT, "examples"))
     e.app = server.create_app(store=e.store, scans=e.scans, db_factory=lambda: e.db, slot=e.slot,
