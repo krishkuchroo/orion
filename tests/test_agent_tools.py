@@ -90,13 +90,61 @@ def test_every_query_is_scoped(repo):
             assert lm_tools.check_query(q) is None, (q, lm_tools.check_query(q))
 
 
-def test_a_value_cannot_leave_its_literal():
-    evil = "x' OR 1=1 MATCH (n:CpgCall) RETURN n //\\"
-    for name, arg in (("find_function", "name"), ("callers", "function"), ("overview", "path")):
-        fake = FakeDb()
-        tools.call(ctx(fake), name, {arg: evil})
-        for q in fake.queries:
-            assert lm_tools.check_query(q) is None and "OR 1=1 MATCH" not in blank(q)
+@pytest.mark.parametrize("evil", ["x' OR 1=1 MATCH (n:CpgCall) RETURN n //\\", "x\\", "x\\' OR 1=1 MATCH (n) //",
+                                  "\\u0027 OR 1=1 MATCH (n:CpgCall) RETURN n //", "\\\\u0027 OR 1=1 MATCH (n) //"])
+@pytest.mark.parametrize("name, arg", [("find_function", "name"), ("callers", "function"), ("callees", "function"),
+                                       ("read_function", "function"), ("overview", "path")])
+def test_a_value_cannot_leave_its_literal(name, arg, evil):
+    # The resolver answers with the same text as a full name, so it goes into the second query as well.
+    fake = FakeDb(("AS full_name", [{**SAVE, "full_name": evil}]))
+    tools.call(ctx(fake), name, {arg: evil})
+    assert len(fake.queries) > 1
+    for q in fake.queries:
+        assert lm_tools.check_query(q) is None and "OR 1=1" not in blank(q)
+        # Neo4j reads \\uXXXX inside a string, so every backslash of the value must arrive doubled.
+        assert all(len(run) % 2 == 0 for run in re.findall(r"\\+(?=u)", q))
+
+
+CONDITIONS = [
+    ("flows", {"category": "sql"}, "f.sink_category = 'sql'"),
+    ("flows", {"sanitized": False}, "f.sanitized = false"),
+    ("flows", {"sanitized": True}, "f.sanitized = true"),
+    ("flows", {"guarded": "false"}, "f.guarded = 'false'"),
+    ("sinks", {}, "c.sink_match = 'name'"),
+    ("sinks", {"match": "text"}, "c.sink_match = 'text'"),
+    ("sinks", {"match": "any"}, "c.sink_match IS NOT NULL"),
+    ("sinks", {"category": "sql"}, "c.sink_category = 'sql'"),
+    ("findings", {"decision": "CONFIRM"}, "f.decision = 'CONFIRM'"),
+    ("find_function", {"name": "save"}, "(m.full_name = 'save' OR toLower(m.name) CONTAINS toLower('save')"),
+    ("callers", {"function": "save"}, "m.full_name = 'a.js::save'"),
+    ("callees", {"function": "save"}, "f.full_name = 'a.js::save'"),
+    ("flow", {"flow_id": "F3"}, "f.rank = 3"),
+    ("overview", {"path": "app"}, "p.path = 'app'"),
+    ("overview", {"path": "app"}, "f.file STARTS WITH 'app/'"),
+]
+
+
+@pytest.mark.parametrize("name, args, condition", CONDITIONS)
+def test_an_argument_reaches_the_query(name, args, condition):
+    db = full_db()
+    assert "error" not in tools.call(ctx(db), name, args)
+    found = [q for q in db.queries if condition in q]
+    assert found and all(re.search(r"\bWHERE\b", q[:q.index(condition)]) for q in found)
+
+
+def test_no_filter_means_no_condition():
+    for name in ("flows", "findings"):
+        db = full_db()
+        tools.call(ctx(db), name, {})
+        assert "WHERE" not in db.queries[-1]
+
+
+def test_flow_asks_only_for_the_entry_of_its_source_function():
+    db = full_db()
+    tools.call(ctx(db), "flow", {"flow_id": "F0"})
+    asked = {kind: [q for q in db.queries if f"'{kind}' AS kind" in q] for kind in ("route", "entry")}
+    assert [len(q) for q in asked.values()] == [1, 1]
+    assert all("m.full_name = 'f'" in q[0] for q in asked.values())
 
 
 def test_missing_overlay_is_an_error_not_an_empty_list(repo):
@@ -169,6 +217,7 @@ def test_ambiguous_function_lists_candidates():
     assert "2 functions" in out["error"]
     db = FakeDb(("AS full_name", [{**SAVE, "full_name": f"{i:02}.js::save"} for i in range(13)]))
     out = tools.call(ctx(db), "callees", {"function": "save"})
+    assert out["error"].index("13 functions") < out["error"].index("full name") < out["error"].index("00.js::save")
     assert "09.js::save" in out["error"] and "10.js::save" not in out["error"] and "3 more" in out["error"]
 
 
@@ -292,6 +341,36 @@ def test_overview_of_the_repo():
 
 def test_overview_of_an_unknown_path():
     assert "nope/x" in tools.call(ctx(FakeDb()), "overview", {"path": "nope/x"})["error"]
+
+
+@pytest.mark.parametrize("path", ["..", "../x", "app/../../x", "/../x"])
+def test_overview_does_not_answer_for_another_path(path):
+    db = full_db()
+    out = tools.call(ctx(db), "overview", {"path": path})
+    assert list(out) == ["error"] and "outside" in out["error"] and len(db.queries) == 1
+
+
+def test_overview_takes_the_repos_own_absolute_path(repo):
+    for path, asked in ((str(repo), "(p:Repo "), (f"{repo}/", "(p:Repo "), (f"{repo}/app", "p.path = 'app'")):
+        db = full_db()
+        assert "error" not in tools.call(ctx(db, repo), "overview", {"path": path})
+        assert asked in db.queries[1]
+
+
+@pytest.mark.parametrize("stored", ["a.js", "absolute"])
+def test_a_files_findings_are_counted_under_either_form_of_its_path(repo, stored):
+    absolute = str(repo / "a.js")
+    db = FakeDb(("(p:CpgFile ", [{"path": absolute if stored == "absolute" else "a.js", "props": {}}]))
+    out = tools.call(ctx(db, repo), "overview", {"path": "a.js"})
+    assert out["kind"] == "file"
+    count = next(q for q in db.queries if "AS findings" in q)
+    assert "f.file IN [" in count and "'a.js'" in count and f"'{absolute}'" in count
+
+
+def test_an_overlay_check_that_fails_is_a_short_error():
+    db = FakeDb(overlay={"error": "ClientError: " + "x" * 5000})
+    out = tools.call(ctx(db), "flows", {})
+    assert "could not run" in out["error"] and len(out["error"]) <= 303
 
 
 def test_search_code_rows():

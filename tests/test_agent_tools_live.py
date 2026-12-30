@@ -110,6 +110,34 @@ def test_every_flow_opens(ctx):
     assert "F0 to F" in tools.call(ctx, "flow", {"flow_id": f"F{len(rows)}"})["error"]
 
 
+def test_flow_filters_keep_exactly_the_matching_flows(ctx):
+    rows = ok(ctx, "flows", limit=1000)["rows"]
+    values = [("category", c) for c in tools.REGISTRY["flows"].params["category"]["enum"]]
+    values += [("sanitized", v) for v in (True, False)] + [("guarded", v) for v in ("true", "false", "unknown")]
+    kept = 0
+    for key, value in values:
+        want = [r for r in rows if r[key] == value]
+        assert ok(ctx, "flows", limit=1000, **{key: value})["rows"] == want, (key, value)
+        kept += 0 < len(want) < len(rows)
+    assert kept > 2         # some filters really cut the list
+    both = [r for r in rows if r["category"] == "render" and r["guarded"] == "true"]
+    assert ok(ctx, "flows", limit=1000, category="render", guarded="true")["rows"] == both
+
+
+def test_a_flows_entry_is_only_about_its_source_function(ctx):
+    kinds = set()
+    for row in ok(ctx, "flows", limit=1000)["rows"]:
+        flow = ok(ctx, "flow", flow_id=row["flow_id"])
+        assert all(e["function"] == flow["steps"][0]["function"] for e in flow["entry"])
+        assert len({e["kind"] for e in flow["entry"]}) <= 1
+        kinds |= {e["kind"] for e in flow["entry"]}
+    assert kinds == {"route", "entry"}
+
+
+def test_overview_takes_an_absolute_path(ctx):
+    assert ok(ctx, "overview", path=REPO + "/app") == ok(ctx, "overview", path="app")
+
+
 def test_findings_and_the_raw_tools(ctx):
     ok(ctx, "findings")
     query = "MATCH (c:CpgCall {scan_id:$scan_id}) RETURN c.uid AS uid"

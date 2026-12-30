@@ -1,8 +1,9 @@
 """The agent's tools: ready-made questions about one scan, plus read_code and run_cypher.
 
 `call(ctx, name, args)` is the only way in, and it never raises: anything that goes wrong comes back as
-{"error": str}. A list comes back as {"rows", "row_count", "truncated"}, where `row_count` is the number of rows
-returned. Three rules every ready-made tool keeps:
+{"error": str}. Test for the `error` key, not for its text: a missing overlay, a failed one and a database that is
+down all read differently. A list comes back as {"rows", "row_count", "truncated"}, where `row_count` is the number
+of rows returned. Three rules every ready-made tool keeps:
 
   - It cannot see another scan: every node pattern in its Cypher carries `{scan_id:$scan_id}`. The database binds
     only that value, so any other goes in as a literal, through `slice._lit` or `int`.
@@ -87,7 +88,9 @@ def _overlay_warning(ctx: ToolContext, needed: bool) -> str | None:
     `needed`. `orion check` decides what counts as an overlay, so the two cannot disagree."""
     found, there = check._overlay_present(ctx.db, ctx.scan_id)
     if not there and needed:
-        raise _ToolError(found.detail)
+        # What the check says of the overlay is short; what the database says when the check cannot run may not be.
+        raise _ToolError(_one_line(found.detail, _ERROR_CHARS) if found.detail.startswith("could not run")
+                         else found.detail)
     if found.ok or not there:
         return None
     state = _query(ctx, f"MATCH (r:OrionScan {_S}) RETURN r.overlay AS overlay", 1)[0][0]["overlay"]
@@ -112,8 +115,8 @@ def _resolve(ctx: ToolContext, name: str) -> dict:
     if len(rows) > 1:
         shown = ", ".join(r["full_name"] for r in rows[:_NAMES_SHOWN])
         rest = f" and {len(rows) - _NAMES_SHOWN} more" if len(rows) > _NAMES_SHOWN else ""
-        raise _ToolError(f"{name!r} matches {'at least ' if more else ''}{len(rows)} functions: {shown}{rest}; "
-                         "use a full name")
+        raise _ToolError(f"{name!r} matches {'at least ' if more else ''}{len(rows)} functions; use a full name: "
+                         f"{shown}{rest}")
     return rows[0]
 
 
@@ -311,8 +314,21 @@ def _counts(props: dict) -> dict:
             "sink_counts": json.loads(props.get("sink_counts") or "{}")}
 
 
+def _inside(ctx: ToolContext, given: str) -> str:
+    """`given` relative to the repo, "" for the repo itself. The repo's own absolute path is fine."""
+    path = given.strip()
+    for root in _roots(ctx):
+        if path == root or path.startswith(root + "/"):
+            path = path[len(root):]
+            break
+    path = os.path.normpath(path.lstrip("/") or ".")
+    if path == ".." or path.startswith("../"):
+        raise _ToolError(f"{given!r} is outside the repo")
+    return "" if path == "." else path
+
+
 def _overview(ctx: ToolContext, a: dict) -> dict:
-    path = os.path.normpath("/" + a["path"].strip()).strip("/")
+    path = _inside(ctx, a["path"])
     absolute = [f"{root}/{path}" for root in _roots(ctx)]
     looks = [("repo", f"MATCH (p:Repo {_S}) RETURN '' AS path, properties(p) AS props")] if not path else [
         ("folder", f"MATCH (p:Folder {_S}) WHERE p.path = {_lit(path)} RETURN p.path AS path, properties(p) AS props"),
@@ -329,7 +345,7 @@ def _overview(ctx: ToolContext, a: dict) -> dict:
 
     under = None
     if kind == "file":
-        under = _equals("f.file", node["path"])
+        under = f"f.file IN [{', '.join(map(_lit, sorted({node['path'], path, *absolute})))}]"
     elif kind == "folder":
         under = "(" + " OR ".join(f"f.file STARTS WITH {_lit(p + '/')}" for p in (path, *absolute)) + ")"
     findings = _query(ctx, f"MATCH (f:Finding {_S}) {_where(under)}RETURN count(f) AS findings")[0]
@@ -410,15 +426,17 @@ _GUARDED_MEANS = ('guarded "false" means no known guard where the route is regis
                   '"unknown" means Orion could not tell.')
 
 REGISTRY: dict[str, ToolSpec] = {spec.name: spec for spec in (
-    ToolSpec("overview", "Summary and counts for the repo, a folder or a file, and what is directly inside it. "
+    ToolSpec("overview", "Summary and counts for the repo, a folder or a file, and what is directly inside it "
+                         f"({_CHILDREN} at most; truncated says if there is more). "
                          "findings counts every stored verdict of every run, rejected ones too.",
              {"path": _param("string", "folder or file; empty for the whole repo", "")}, _overview),
     ToolSpec("find_function", "Find the repo's functions by name or part of a name, also the name of the property a "
                               "function is assigned to. Any other function without a name is called <lambda>N: find "
                               "those with search_code.",
              {"name": _param("string", "function name, or part of it"), "limit": _limit(10)}, _find_function),
-    ToolSpec("callers", "The calls to a function that the graph could resolve. A function that is only passed as a "
-                        "callback has none.",
+    ToolSpec("callers", "The calls to a function that the graph could resolve. An empty list does not prove that "
+                        "nobody calls it: callbacks and calls through an object, such as dao.save(), often do not "
+                        "resolve.",
              {"function": _FUNCTION, "limit": _limit(15)}, _callers),
     ToolSpec("callees", "The functions a function calls, the repo's own first; operators are left out. file and line "
                         "are where the called function is defined. function and external are null when the graph "
