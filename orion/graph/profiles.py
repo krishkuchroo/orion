@@ -24,6 +24,7 @@ no change anywhere else in the builder.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -135,3 +136,113 @@ def select_profile(repo_path: str | Path, language: str | None = None) -> Profil
     if _package_json_requires(repo, "express"):
         return EXPRESS
     return GENERIC
+
+
+# ---------------------------------------------------------------------------------------------
+# Role vocabulary: the wider hint set the security overlay reads. Add-only — nothing above uses
+# it, so profiles, scans and FLOWS_TO are unaffected.
+# ---------------------------------------------------------------------------------------------
+
+SQL_SINK_HINTS: tuple[str, ...] = (
+    "query", "execute", "executemany", "executescript", "raw", "executeQuery", "executeUpdate",
+    "createQuery", "createNativeQuery", "prepareStatement", "queryForObject", "queryForList",
+    "$queryRawUnsafe", "$executeRawUnsafe",
+)
+
+_SANITIZER_HINTS: tuple[str, ...] = (
+    "escape", "sanitize", "encodeURIComponent", "parseInt", "Number(", "validator.",
+    "bleach.clean", "html.escape", "quote(", "PreparedStatement", "parameterize",
+)
+
+
+@dataclass(frozen=True)
+class GuardPack:
+    name: str
+    kind: str  # "middleware" | "decorator" | "annotation"
+    route_names: tuple[str, ...]
+    guard_names: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class RoleVocab:
+    sink_hints: dict[str, tuple[str, ...]]
+    sanitizer_hints: tuple[str, ...]
+    packs: tuple[GuardPack, ...]
+
+
+_EXPRESS_PACK = GuardPack(
+    "express", "middleware",
+    ("get", "post", "put", "delete", "patch", "all", "use"),
+    ("auth", "login", "admin", "permission", "jwt", "token", "session", "passport"),
+)
+_FLASK_PACK = GuardPack(
+    "flask", "decorator",
+    ("route", "get", "post", "put", "delete"),
+    ("login_required", "roles_required", "permission_required", "jwt_required", "auth"),
+)
+_DJANGO_PACK = GuardPack(
+    "django", "decorator",
+    ("path", "re_path", "url"),
+    ("login_required", "permission_required", "user_passes_test", "staff_member_required"),
+)
+_SPRING_PACK = GuardPack(
+    "spring", "annotation",
+    ("GetMapping", "PostMapping", "PutMapping", "DeleteMapping", "PatchMapping", "RequestMapping"),
+    ("PreAuthorize", "Secured", "RolesAllowed"),
+)
+
+
+def _marker_text(path: Path) -> str:
+    """A marker file's text, or "" if it is missing or unreadable."""
+    if not path.is_file():
+        return ""
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def _express_listed(repo: Path) -> bool:
+    try:
+        data = json.loads(_marker_text(repo / "package.json"))
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    return any(isinstance(data.get(key), dict) and "express" in data[key]
+               for key in ("dependencies", "devDependencies"))
+
+
+def _python_requires(repo: Path, pkg: str) -> bool:
+    """True if `pkg` is a requirement line in requirements*.txt, or is named in pyproject.toml /
+    setup.py. Exact package name: `flask-cors` alone does not count as `flask`."""
+    line = re.compile(rf"^\s*{pkg}(?![\w.-])", re.IGNORECASE | re.MULTILINE)
+    if any(line.search(_marker_text(p)) for p in repo.glob("requirements*.txt")):
+        return True
+    word = re.compile(rf"(?<![\w.-]){pkg}(?![\w.-])", re.IGNORECASE)
+    return any(word.search(_marker_text(repo / name)) for name in ("pyproject.toml", "setup.py"))
+
+
+def detect_packs(repo_path: str | Path) -> tuple[GuardPack, ...]:
+    """Guard packs whose framework the repo's root markers name, always in the order
+    express, flask, django, spring."""
+    repo = Path(repo_path)
+    found = (
+        (_EXPRESS_PACK, _express_listed(repo)),
+        (_FLASK_PACK, _python_requires(repo, "flask")),
+        (_DJANGO_PACK, _python_requires(repo, "django")),
+        (_SPRING_PACK, any("spring" in _marker_text(repo / name).lower()
+                           for name in ("pom.xml", "build.gradle"))),
+    )
+    return tuple(pack for pack, present in found if present)
+
+
+def role_vocab(profile: Profile, repo_path: str | Path) -> RoleVocab:
+    """The profile's sinks widened with the LM, SQL and generic categories (the profile wins a
+    clash, then GENERIC), plus sanitizer hints and the repo's guard packs."""
+    return RoleVocab(
+        sink_hints={**LM_SINK_HINTS, "sql": SQL_SINK_HINTS, **GENERIC.sink_hints,
+                    **profile.sink_hints},
+        sanitizer_hints=_SANITIZER_HINTS,
+        packs=detect_packs(repo_path),
+    )
