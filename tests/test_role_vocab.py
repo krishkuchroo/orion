@@ -12,6 +12,30 @@ def test_role_vocab_is_wider_than_the_profile(tmp_path):
     assert v.packs == ()
 
 
+def test_wide_sql_hints_reach_every_stack(tmp_path):
+    sql = profiles.role_vocab(profiles.EXPRESS, tmp_path).sink_hints["sql"]
+    assert "prepareStatement" in sql
+    assert set(profiles.GENERIC.sink_hints["sql"]) <= set(profiles.SQL_SINK_HINTS)
+
+
+def test_a_profiles_own_sql_still_wins(tmp_path):
+    own = profiles.Profile(name="own", sink_hints={"sql": ("runSql",)})
+    assert profiles.role_vocab(own, tmp_path).sink_hints["sql"] == ("runSql",)
+
+
+def test_peer_dependency_counts_for_express(tmp_path):
+    (tmp_path / "package.json").write_text('{"peerDependencies": {"express": "4"}}')
+    assert [p.name for p in profiles.detect_packs(tmp_path)] == ["express"]
+
+
+def test_unstattable_marker_does_not_raise(tmp_path, monkeypatch):
+    def denied(self):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(profiles.Path, "is_file", denied)
+    assert profiles.detect_packs(tmp_path) == ()
+
+
 def test_profiles_themselves_are_untouched(tmp_path):
     assert set(profiles.EXPRESS.sink_hints) == {"code_exec", "nosql", "redirect", "render", "log"}
     assert profiles.select_profile(tmp_path).name == "generic"

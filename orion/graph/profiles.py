@@ -194,9 +194,9 @@ _SPRING_PACK = GuardPack(
 
 def _marker_text(path: Path) -> str:
     """A marker file's text, or "" if it is missing or unreadable."""
-    if not path.is_file():
-        return ""
     try:
+        if not path.is_file():
+            return ""
         return path.read_text(errors="replace")
     except OSError:
         return ""
@@ -210,7 +210,7 @@ def _express_listed(repo: Path) -> bool:
     if not isinstance(data, dict):
         return False
     return any(isinstance(data.get(key), dict) and "express" in data[key]
-               for key in ("dependencies", "devDependencies"))
+               for key in ("dependencies", "devDependencies", "peerDependencies"))
 
 
 def _python_requires(repo: Path, pkg: str) -> bool:
@@ -238,10 +238,10 @@ def detect_packs(repo_path: str | Path) -> tuple[GuardPack, ...]:
 
 
 def role_vocab(profile: Profile, repo_path: str | Path) -> RoleVocab:
-    """The profile's sinks widened with the LM, SQL and generic categories (the profile wins a
-    clash, then GENERIC), plus sanitizer hints and the repo's guard packs."""
+    """The profile's sinks widened with the LM, generic and SQL categories (the profile wins a
+    clash, then the wide SQL list), plus sanitizer hints and the repo's guard packs."""
     return RoleVocab(
-        sink_hints={**LM_SINK_HINTS, "sql": SQL_SINK_HINTS, **GENERIC.sink_hints,
+        sink_hints={**LM_SINK_HINTS, **GENERIC.sink_hints, "sql": SQL_SINK_HINTS,
                     **profile.sink_hints},
         sanitizer_hints=_SANITIZER_HINTS,
         packs=detect_packs(repo_path),
