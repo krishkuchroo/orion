@@ -78,4 +78,26 @@ describe("scan reducer", () => {
   it("reports a stopped scan", () => {
     expect(overall(end(reduceAll([e("build", "start")]), "stopped"))).toBe("stopped");
   });
+
+  it("shows a scan that completed as finished, even after an error event that did not stop it", () => {
+    const s = end(reduceAll([
+      e("build", "start"),
+      e("build", "error", undefined, "semantic index failed, continuing graph-only: no model"),
+      e("build", "done"),
+      e("discover", "start"), e("discover", "done"),
+    ]), "complete");
+    expect(s.phases[0].state).toBe("done");
+    expect(s.warnings).toEqual(["semantic index failed, continuing graph-only: no model"]);
+    expect(overall(s)).toBe("done");
+  });
+
+  it("turns an error into a warning when a later phase starts anyway", () => {
+    const s = reduceAll([e("build", "start"), e("build", "error", undefined, "exploit corpus index skipped: x"), e("discover", "start")]);
+    expect(s.phases[0].state).toBe("done");
+    expect(s.warnings).toHaveLength(1);
+  });
+
+  it("reports a scan the server says failed as failed, not stopped", () => {
+    expect(overall(end(reduceAll([e("build", "start")]), "failed"))).toBe("failed");
+  });
 });

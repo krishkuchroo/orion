@@ -32,6 +32,9 @@ describe("format", () => {
     expect(entryPointsLine(nodegoat)).toBe("24 entry points, 0 without a guard, 24 with guards unknown");
     expect(routesLine({ n_entry_points: 3 })).toBeNull();
     expect(routesLine({ n_routes: 20, n_routes_unguarded: 8 })).toBe("20 routes, 8 without a guard");
+    // a count the server left out is never shown as 0
+    expect(routesLine({ n_routes: 20 })).toBe("20 routes, not recorded without a guard");
+    expect(entryPointsLine({ n_entry_points: 3 })).toBe("3 entry points, not recorded without a guard");
   });
 
   it("formats a duration only when there is one", () => {

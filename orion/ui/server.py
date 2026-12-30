@@ -32,7 +32,8 @@ from . import runs as runs_mod
 from .scanproc import ENGINES, ScanBusy
 
 SPEEDS = {"1": 1.0, "4": 4.0, "16": 16.0, "max": None}
-REVIEW_ID = re.compile(r"^[A-Za-z0-9T._-]{1,64}$")
+REVIEW_ID = re.compile(r"^(?!\.+$)[A-Za-z0-9T._-]{1,64}$")
+_DB_FAILURE = re.compile(r" failed: (ServiceUnavailable|SessionExpired|ConnectionError|OSError|DriverError)\b")
 _END = object()
 
 
@@ -466,22 +467,31 @@ def create_app(*, store, scans, db_factory, slot, static_dir: str, models_dir: s
         return EventSourceResponse(chat_stream(slot, turn))
 
     # ---- new day: zoom levels, one flow, PR reviews (read-only) ----------------------------------
-    def tool(run_id: str, name: str, args: dict) -> dict:
-        """One agent tool against this run's scan. Neo4j down is a 503 with the reason; an answer of
-        {"error"} (no overlay, no such path or flow) is a 409 carrying the tool's own text."""
+    def tool(run_id: str, name: str, args: dict) -> tuple[dict, object, str]:
+        """One agent tool against this run's scan: (its result, the graph, the scan id). Neo4j down is a 503
+        with the reason; a refused argument is a 400; any other {"error"} (no overlay, no such path or flow)
+        is a 409 carrying the tool's own text."""
         meta = meta_of(run_id)
         if not meta.get("scan_id"):
-            raise HTTPException(503, "This run recorded no scan id.")
+            raise HTTPException(409, "This run recorded no scan id, so it has no graph to read.")
+
+        def down(reason: str):
+            with lock:
+                state["db"] = None     # rebuilt on the next request
+            return HTTPException(503, f"graph unavailable: {reason}")
         try:
             graph = db()
             graph.ping()
         except Exception as exc:  # noqa: BLE001
-            with lock:
-                state["db"] = None
-            raise HTTPException(503, f"graph unavailable: {exc}") from exc
+            raise down(str(exc)) from exc
         out = agent_tools.call(agent_tools.ToolContext(graph, meta["scan_id"], repo_of(meta) or ""), name, args)
         if "error" in out:
-            raise HTTPException(409, out["error"])
+            text = str(out["error"])
+            if "arguments" in out:
+                raise HTTPException(400, text)
+            if _DB_FAILURE.search(text):
+                raise down(text)
+            raise HTTPException(409, text)
         return out, graph, meta["scan_id"]
 
     def child_counts(graph, scan_id: str, children: list[dict]) -> None:
@@ -496,6 +506,8 @@ def create_app(*, store, scans, db_factory, slot, static_dir: str, models_dir: s
                 scan_id, f"MATCH (c:{label} {{scan_id:$scan_id}}) WHERE c.{prop} IN [{', '.join(map(_lit, paths))}] "
                          f"RETURN c.{prop} AS path, [k IN keys(c) WHERE k STARTS WITH 'n_' | [k, c[k]]] AS counts",
                 limit=len(paths))
+            if "error" in out:
+                raise RuntimeError(out["error"])
             for row in out.get("rows") or []:
                 if row.get("counts"):
                     found[(kind, row["path"])] = {k: v for k, v in row["counts"]}
@@ -510,7 +522,7 @@ def create_app(*, store, scans, db_factory, slot, static_dir: str, models_dir: s
                 child_counts(graph, scan_id, out["children"])
             except Exception:  # noqa: BLE001 -- the counts on the cards are extra; the overview still shows
                 for c in out["children"]:
-                    c.setdefault("counts", None)
+                    c["counts"] = None
         return out
 
     @app.get("/api/runs/{run_id}/flows/{flow_id}")
@@ -526,7 +538,7 @@ def create_app(*, store, scans, db_factory, slot, static_dir: str, models_dir: s
         try:
             with open(path, encoding="utf-8") as fh:
                 data = json.load(fh)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return None
         return data if isinstance(data, dict) else None
 

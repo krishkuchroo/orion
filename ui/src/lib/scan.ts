@@ -51,8 +51,15 @@ export function reduce(state: ScanState, ev: ProgressEvent): ScanState {
 
   const at = PHASES.indexOf(ev.phase as PhaseName);
   if (at < 0) return next;
+  // An error the scan carried on from (the phase finished, or a later one began) was not fatal:
+  // the phase is done and the error text becomes a warning.
+  const survived: string[] = [];
+  const recover = (p: Phase): Phase => {
+    if (p.error) survived.push(p.error);
+    return { ...p, state: "done", error: null };
+  };
   next.phases = state.phases.map((p, i) => {
-    if (i < at) return p.state === "running" ? { ...p, state: "done" } : p; // a later phase began
+    if (i < at) return p.state === "running" ? { ...p, state: "done" } : p.state === "failed" ? recover(p) : p;
     if (i > at) return p;
     const q: Phase = { ...p, detail: detail ?? p.detail };
     if (typeof ev.ts === "string" && ev.ts) {
@@ -66,12 +73,14 @@ export function reduce(state: ScanState, ev: ProgressEvent): ScanState {
       q.state = "failed";
       q.error = detail;
     } else if (ev.event === "done") {
-      if (q.state !== "failed") q.state = "done";
+      if (q.state === "failed") return recover(q);
+      q.state = "done";
     } else if (q.state === "waiting" || (ev.event === "start" && q.state === "done")) {
       q.state = "running";
     }
     return q;
   });
+  if (survived.length) next.warnings = [...next.warnings, ...survived];
   return next;
 }
 
@@ -94,9 +103,10 @@ export function phaseSeconds(p: Phase): number | null {
 }
 
 export function overall(state: ScanState): "waiting" | "running" | "done" | "failed" | "stopped" {
+  if (state.ended === "complete") return "done"; // the server's word wins over any error event on the way
   if (state.ended === "stopped") return "stopped";
-  if (state.phases.some((p) => p.state === "failed") || state.ended === "error") return "failed";
-  if (state.ended === "complete") return "done";
+  if (state.ended === "failed" || state.ended === "error") return "failed";
+  if (state.phases.some((p) => p.state === "failed")) return "failed";
   if (state.ended && state.ended !== "running") return "stopped"; // incomplete: its process is gone
   if (state.phases.every((p) => p.state === "waiting")) return "waiting";
   return "running";

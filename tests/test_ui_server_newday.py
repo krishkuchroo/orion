@@ -186,3 +186,31 @@ def test_a_review_folder_that_links_outside_is_not_served(client, reviews_dir, t
     os.rename(tmp_path / "outside.json", tmp_path / "review.json")
     assert client.get("/api/reviews/link").status_code == 404
     assert "link" not in [r["id"] for r in client.get("/api/reviews").json()["reviews"]]
+
+
+def test_a_bad_argument_is_400_and_a_database_failure_inside_the_tool_is_503(tmp_path, monkeypatch, reviews_dir):
+    answers = {"flow": {"error": "flow_id must look like F0, not 'abc'", "arguments": {}, "example": {}},
+               "overview": {"error": "overview failed: ServiceUnavailable: connection lost"}}
+    c = _client(tmp_path, monkeypatch, reviews_dir, lambda name, args: answers[name])
+    assert c.get(f"/api/runs/{RUN}/flows/abc").status_code == 400
+    r = c.get(f"/api/runs/{RUN}/overview")
+    assert r.status_code == 503 and "ServiceUnavailable" in r.json()["detail"]
+
+
+def test_a_failed_counts_query_leaves_the_overview_usable(tmp_path, monkeypatch, reviews_dir):
+    class Broken(CountsDB):
+        def run_cypher(self, scan_id, query, limit=50, **kw):
+            return {"error": "boom"}
+    c = _client(tmp_path, monkeypatch, reviews_dir, lambda name, args: json.loads(json.dumps(OVERVIEW)), db=Broken())
+    r = c.get(f"/api/runs/{RUN}/overview")
+    assert r.status_code == 200 and [k["counts"] for k in r.json()["children"]] == [None, None]
+
+
+def test_dot_ids_and_a_deeply_nested_review_are_refused_not_a_500(client, reviews_dir):
+    (reviews_dir / "review.json").write_text(json.dumps(review("root", "2026-01-09T00:00:00+00:00")))
+    assert server.REVIEW_ID.match(".") is None and server.REVIEW_ID.match("..") is None    # the client folds "/." away
+    assert server.REVIEW_ID.match("20261230T101500Z-1a2b3c4") and server.REVIEW_ID.match("v1.2")
+    (reviews_dir / "deep").mkdir()
+    (reviews_dir / "deep" / "review.json").write_text("[" * 100000 + "]" * 100000)
+    assert client.get("/api/reviews/deep").status_code == 404
+    assert "deep" not in [r["id"] for r in client.get("/api/reviews").json()["reviews"]]

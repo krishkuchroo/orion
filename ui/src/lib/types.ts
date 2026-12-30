@@ -32,7 +32,7 @@ export interface ModelState {
   error?: string | null;
 }
 
-export type RunStatus = "running" | "complete" | "incomplete" | "stopped" | "error" | string;
+export type RunStatus = "running" | "complete" | "incomplete" | "stopped" | "failed" | string;
 
 export interface RunRow {
   id: string;

@@ -72,7 +72,7 @@ export function firstSentence(text: string | null | undefined): string {
 export function routesLine(c: OverviewCounts): string | null {
   const n = c.n_routes ?? 0;
   if (n <= 0) return null;
-  const parts = [plural(n, "route"), `${c.n_routes_unguarded ?? 0} without a guard`];
+  const parts = [plural(n, "route"), `${count(c.n_routes_unguarded)} without a guard`];
   const unknown = c.n_routes_guard_unknown ?? 0;
   if (unknown > 0) parts.push(`${unknown} with guards unknown`);
   return parts.join(", ");
@@ -82,7 +82,7 @@ export function entryPointsLine(c: OverviewCounts): string {
   if (typeof c.n_entry_points !== "number") return `entry points ${NOT_RECORDED}`;
   const parts = [plural(c.n_entry_points, "entry point")];
   if (c.n_entry_points > 0) {
-    parts.push(`${c.n_unguarded ?? 0} without a guard`);
+    parts.push(`${count(c.n_unguarded)} without a guard`);
     if ((c.n_guard_unknown ?? 0) > 0) parts.push(`${c.n_guard_unknown} with guards unknown`);
   }
   return parts.join(", ");
