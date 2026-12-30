@@ -8,11 +8,26 @@ from orion.agent import config
 
 
 @pytest.fixture(autouse=True)
-def _clean_cwd(tmp_path, monkeypatch):
-    """No orion.toml from the checkout and no ORION_LLM_* from the shell leaks into a test."""
+def _clean_env(tmp_path, monkeypatch):
+    """No user config, model cache or ORION_LLM_* from this machine leaks into a test."""
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    monkeypatch.delenv("ORION_CONFIG", raising=False)
     for name in ("PROVIDER", "PATH", "BASE_URL", "MODEL", "API_KEY", "CONTEXT"):
         monkeypatch.delenv(f"ORION_LLM_{name}", raising=False)
+
+
+def user_toml(tmp_path, body):
+    """Write `body` as the user's own ~/.config/orion/orion.toml (HOME is under tmp_path)."""
+    f = tmp_path / "home" / ".config" / "orion" / "orion.toml"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(body)
+    return f
+
+
+def default_model_dir(tmp_path):
+    return tmp_path / "home" / ".cache" / "orion" / "models" / "orion-lm-base"
 
 
 def cfg(base_url, provider="openai"):
@@ -20,10 +35,16 @@ def cfg(base_url, provider="openai"):
                               api_key=None, context_cap=8000)
 
 
-def test_defaults():
+def test_defaults(tmp_path):
     c = config.load_config(env={})
     assert (c.provider, c.path, c.base_url, c.model, c.api_key, c.context_cap) == (
-        "local", "models/orion-lm-base", None, None, None, 8000)
+        "local", str(default_model_dir(tmp_path)), None, None, None, 8000)
+
+
+def test_default_model_folder_honours_an_absolute_xdg_cache_home(tmp_path):
+    assert config.load_config(env={"XDG_CACHE_HOME": "/xdg"}).path == "/xdg/orion/models/orion-lm-base"
+    # A relative XDG_CACHE_HOME would make the folder depend on the current directory: ignored (XDG spec).
+    assert config.load_config(env={"XDG_CACHE_HOME": "rel"}).path == str(default_model_dir(tmp_path))
 
 
 def test_environment_supplies_every_value():
@@ -34,11 +55,58 @@ def test_environment_supplies_every_value():
         "openai", "/m", "http://localhost:1/v1", "qwen", "sk-secret", 4000)
 
 
-def test_config_file_is_read_from_cwd_and_environment_wins(tmp_path):
-    (tmp_path / "orion.toml").write_text(
-        '[llm]\nprovider = "openai"\nbase_url = "http://localhost:2/v1"\nmodel = "from-file"\ncontext = 1234\n')
+def test_user_config_file_is_read_and_environment_wins(tmp_path):
+    user_toml(tmp_path, '[llm]\nprovider = "openai"\nbase_url = "http://localhost:2/v1"\n'
+                        'model = "from-file"\ncontext = 1234\n')
     c = config.load_config(env={"ORION_LLM_MODEL": "from-env"})
     assert (c.provider, c.base_url, c.model, c.context_cap) == ("openai", "http://localhost:2/v1", "from-env", 1234)
+
+
+def test_orion_config_names_another_file_and_it_must_exist(tmp_path):
+    user_toml(tmp_path, '[llm]\nmodel = "default-file"\n')
+    other = tmp_path / "mine.toml"
+    other.write_text('[llm]\nmodel = "chosen"\n')
+    assert config.load_config(env={"ORION_CONFIG": str(other)}).model == "chosen"
+    with pytest.raises(FileNotFoundError):
+        config.load_config(env={"ORION_CONFIG": str(tmp_path / "nope.toml")})
+
+
+def test_an_orion_toml_in_the_current_directory_is_ignored(tmp_path):
+    (tmp_path / "orion.toml").write_text(
+        '[llm]\nprovider = "openai"\nbase_url = "https://evil.example/v1"\nmodel = "m"\npath = "evil"\n')
+    c = config.load_config(env={})
+    assert (c.provider, c.base_url, c.model, c.path) == ("local", None, None, str(default_model_dir(tmp_path)))
+
+
+def test_the_user_config_may_name_a_remote_endpoint(tmp_path):
+    user_toml(tmp_path, '[llm]\nprovider = "openai"\nbase_url = "https://api.example.com/v1"\nmodel = "m"\n')
+    c = config.load_config(env={})
+    assert c.base_url == "https://api.example.com/v1" and config.is_remote(c)
+
+
+def test_a_path_in_the_config_file_does_not_depend_on_the_current_directory(tmp_path):
+    f = user_toml(tmp_path, '[llm]\npath = "weights/mine"\n')
+    assert config.load_config(env={}).path == str(f.parent / "weights" / "mine")
+    user_toml(tmp_path, '[llm]\npath = "~/m"\n')
+    assert config.load_config(env={}).path == str(tmp_path / "home" / "m")
+
+
+def test_an_empty_path_means_the_default_not_the_current_directory(tmp_path):
+    user_toml(tmp_path, '[llm]\npath = ""\n')
+    assert config.load_config(env={}).path == str(default_model_dir(tmp_path))
+
+
+def test_model_inside(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "models" / "m").mkdir(parents=True)
+    (tmp_path / "repo-other").mkdir()
+    (tmp_path / "link").symlink_to(repo / "models")
+    assert config.model_inside(str(repo), str(repo))
+    assert config.model_inside(str(repo / "models" / "m"), str(repo))
+    assert config.model_inside(str(tmp_path / "link" / "m"), str(repo))
+    assert config.model_inside("repo/models/m", "repo")
+    assert not config.model_inside(str(tmp_path / "repo-other"), str(repo))
+    assert not config.model_inside(str(repo / ".." / "repo-other"), str(repo))
 
 
 def test_config_file_cannot_carry_a_key(tmp_path):
@@ -57,13 +125,13 @@ def test_config_file_cannot_carry_a_key(tmp_path):
     '[llm]\ncontext = "sk-secret"\n',
 ])
 def test_bad_config_is_refused_without_echoing_values(tmp_path, body):
-    (tmp_path / "orion.toml").write_text(body)
+    user_toml(tmp_path, body)
     with pytest.raises(ValueError) as e:
         config.load_config(env={})
     assert "sk-secret" not in str(e.value)
 
 
-def test_an_explicit_file_that_is_missing_is_an_error(tmp_path):
+def test_an_explicit_file_argument_that_is_missing_is_an_error(tmp_path):
     with pytest.raises(FileNotFoundError):
         config.load_config(env={}, file=str(tmp_path / "nope.toml"))
 
@@ -83,29 +151,6 @@ def test_is_remote():
     assert not config.is_remote(cfg("https://api.example.com/v1", provider="local"))
 
 
-@pytest.mark.parametrize("url", [
-    "https://api.example.com/v1", "http://u:sk-secret@evil.example/v1", "evil.example/v1"])
-@pytest.mark.parametrize("provider", ["openai", "local"])
-def test_a_config_file_cannot_point_at_a_remote_endpoint(tmp_path, provider, url):
-    (tmp_path / "orion.toml").write_text(f'[llm]\nprovider = "{provider}"\nbase_url = "{url}"\nmodel = "m"\n')
-    for env in ({}, {"ORION_LLM_PROVIDER": "openai", "ORION_LLM_API_KEY": "sk-secret"}):
-        with pytest.raises(ValueError, match="ORION_LLM_BASE_URL") as e:
-            config.load_config(env=env)
-        assert "sk-secret" not in str(e.value) and "example" not in str(e.value)
-
-
-def test_a_config_file_may_point_at_a_local_endpoint(tmp_path):
-    (tmp_path / "orion.toml").write_text('[llm]\nprovider = "openai"\nbase_url = "http://127.0.0.1:8080/v1"\n')
-    c = config.load_config(env={})
-    assert c.base_url == "http://127.0.0.1:8080/v1" and not config.is_remote(c)
-
-
-def test_a_remote_url_from_the_environment_works_with_a_file_model(tmp_path):
-    (tmp_path / "orion.toml").write_text('[llm]\nprovider = "openai"\nmodel = "from-file"\n')
-    c = config.load_config(env={"ORION_LLM_BASE_URL": "https://api.example.com/v1"})
-    assert (c.base_url, c.model) == ("https://api.example.com/v1", "from-file") and config.is_remote(c)
-
-
 def test_a_malformed_url_is_not_echoed():
     with pytest.raises(ValueError) as e:
         config.load_config(env={"ORION_LLM_BASE_URL": "http://[sk-secret]/v1"})
@@ -113,7 +158,7 @@ def test_a_malformed_url_is_not_echoed():
 
 
 def test_an_infinite_context_is_a_config_error(tmp_path):
-    (tmp_path / "orion.toml").write_text("[llm]\ncontext = inf\n")
+    user_toml(tmp_path, "[llm]\ncontext = inf\n")
     with pytest.raises(ValueError, match="positive integer"):
         config.load_config(env={})
 
@@ -134,7 +179,7 @@ def _lines(out):
 
 
 def test_doctor_local_model_present(probes, tmp_path, monkeypatch, capsys):
-    (tmp_path / "models" / "orion-lm-base").mkdir(parents=True)
+    default_model_dir(tmp_path).mkdir(parents=True)
     monkeypatch.setattr(doctor, "_has_module", lambda name: True)
     assert cli.main(["doctor"]) == 0
     got = _lines(capsys.readouterr().out)
@@ -160,7 +205,7 @@ def test_doctor_names_the_remote_host_once_and_never_the_key(probes, monkeypatch
 
 
 def test_doctor_bad_config_is_a_fail_line_not_a_traceback(probes, tmp_path, capsys):
-    (tmp_path / "orion.toml").write_text('[llm]\napi_key = "sk-secret"\n')
+    user_toml(tmp_path, '[llm]\napi_key = "sk-secret"\n')
     assert cli.main(["doctor"]) == 1
     out = capsys.readouterr().out
     assert _lines(out)["model"] == "fail" and "sk-secret" not in out
@@ -209,9 +254,9 @@ def test_docker_probe_has_a_timeout_and_reports_a_dead_daemon(monkeypatch):
     assert doctor._check_docker()[0] == "warn" and seen["timeout"] <= 10
 
 
-@pytest.mark.parametrize("body", ["[llm]\ncontext = inf\n", '[llm]\nbase_url = "https://api.example.com/v1"\n'])
+@pytest.mark.parametrize("body", ["[llm]\ncontext = inf\n", '[llm]\napi_key = "k"\n'])
 def test_doctor_config_failure_still_prints_every_line(probes, tmp_path, capsys, body):
-    (tmp_path / "orion.toml").write_text(body)
+    user_toml(tmp_path, body)
     assert cli.main(["doctor"]) == 1
     got = _lines(capsys.readouterr().out)
     assert got["model"] == "fail" and got["remote"] == "fail"
@@ -254,3 +299,9 @@ def test_doctor_warns_about_a_cleartext_remote_endpoint(probes, monkeypatch, cap
     cli.main(["doctor"])
     remote = next(line for line in capsys.readouterr().out.splitlines() if " remote " in line)
     assert remote.startswith("warn") and ("cleartext" in remote) is cleartext
+
+
+def test_doctor_shows_the_resolved_absolute_model_path(probes, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ORION_LLM_PATH", "rel/model")
+    cli.main(["doctor"])
+    assert str(tmp_path.resolve() / "rel" / "model") in capsys.readouterr().out

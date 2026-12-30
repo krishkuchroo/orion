@@ -172,13 +172,60 @@ def test_importing_the_adapters_does_not_import_mlx_or_the_hub():
     assert out.stdout.strip() == "[]"
 
 
+def _local_events(tmp_path, monkeypatch, folder, repo_path):
+    from orion.lm import model as lm_model
+    order = []
+    monkeypatch.setattr(lm_model, "load", lambda path, **kw: order.append("load") or types.SimpleNamespace())
+    models.open_model(_cfg("local", path=str(folder)), repo_path=repo_path, on_event=order.append)
+    return order
+
+
+def test_open_model_warns_before_loading_a_model_from_inside_the_scanned_repo(tmp_path, monkeypatch):
+    folder = tmp_path / "repo" / "models" / "m"
+    folder.mkdir(parents=True)
+    event, loaded = _local_events(tmp_path, monkeypatch, folder, str(tmp_path / "repo"))
+    assert loaded == "load"                      # warned first, not refused
+    assert event["event"] == "warn" and str(folder.resolve()) in event["detail"]
+    assert set(event) == {"ts", "phase", "shape", "lead", "turn", "event", "detail"}
+
+
+def test_open_model_is_quiet_for_a_model_outside_the_repo_or_without_a_repo(tmp_path, monkeypatch):
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "m").mkdir()
+    assert _local_events(tmp_path, monkeypatch, tmp_path / "m", str(tmp_path / "repo")) == ["load"]
+    assert _local_events(tmp_path, monkeypatch, tmp_path / "m", None) == ["load"]
+
+
+def test_mlx_loads_the_tokenizer_with_remote_code_off(monkeypatch, tmp_path):
+    """A scanner must not run code that comes with a model folder. Fake MLX: runs without the `lm` extra."""
+    from orion.lm import model as lm_model
+    seen = {}
+
+    def load(path, **kw):
+        seen.update(path=path, **kw)
+        raise RuntimeError("captured")
+
+    mx = types.ModuleType("mlx.core")
+    pkg = types.ModuleType("mlx")
+    pkg.core = mx
+    for name, module in {"mlx": pkg, "mlx.core": mx, "mlx_lm": types.SimpleNamespace(load=load),
+                         "mlx_lm.sample_utils": types.SimpleNamespace(make_sampler=None)}.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    with pytest.raises(RuntimeError, match="captured"):
+        lm_model.MlxModel(str(tmp_path))
+    assert seen["tokenizer_config"] == {"trust_remote_code": False}
+    assert not seen.get("trust_remote_code", False)
+
+
 # ---------------------------------------------------------------- orion model pull
 
 
 @pytest.fixture
 def hub(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("ORION_LLM_PATH", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    for name in ("ORION_LLM_PATH", "ORION_CONFIG", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
     calls = []
 
     def snapshot_download(repo_id, local_dir):
@@ -189,9 +236,11 @@ def hub(monkeypatch, tmp_path):
     return calls
 
 
-def test_model_pull_downloads_the_default_repo_into_the_configured_path(hub, capsys):
+def test_model_pull_downloads_the_default_repo_into_the_user_cache(hub, tmp_path, capsys):
     assert cli.main(["model", "pull"]) == 0
-    assert hub == [("mlx-community/Qwen3.5-4B-4bit", "models/orion-lm-base")]
+    folder = str(tmp_path / "home" / ".cache" / "orion" / "models" / "orion-lm-base")
+    assert hub == [("mlx-community/Qwen3.5-4B-4bit", folder)]
+    assert config.load_config(env={}).path == folder          # pull and the agent name one folder
     assert cli.main(["model", "pull"]) == 0          # same repo into the same dir: resume is allowed
     assert len(hub) == 2
 

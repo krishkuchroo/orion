@@ -1,12 +1,14 @@
 """The two model backends behind one seam, and the one-time download of the local weights.
 
-`open_model(cfg)` returns an object with `.generate(messages, *, constrain, on_token, should_stop) ->
+`open_model(cfg, repo_path=None, on_event=None)` returns an object with `.generate(messages, *, constrain, on_token, should_stop) ->
 GenResult`, `.context_cap`, `.name` and `.remote`. MLX is imported only when a local model is opened, and
 `huggingface_hub` only by `pull`, so importing this module costs neither.
 """
 from __future__ import annotations
 
+import datetime
 import json
+import logging
 import os
 import urllib.error
 import urllib.request
@@ -14,7 +16,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..lm.model import GenResult
-from .config import ModelConfig, host_of, is_local_url, is_remote
+from .config import ModelConfig, host_of, is_local_url, is_remote, model_inside
+
+log = logging.getLogger(__name__)
 
 # The repo `orion model pull` fetches. Confirmed to EXIST through the Hugging Face API on 2026-12-30
 # (tags safetensors, qwen3_5, 4-bit). NOT download-tested with mlx_lm: the repo also ships vision
@@ -130,8 +134,22 @@ class LocalModel:
         return self._inner.generate(messages, constrain=constrain, on_token=on_token, should_stop=should_stop)
 
 
-def open_model(cfg: ModelConfig):
+def _warn_model_in_repo(path: str, on_event) -> None:
+    detail = (f"the model folder {Path(path).resolve()} is inside the scanned repository; "
+              "the repository's author controls the model that judges it")
+    if on_event is None:
+        log.warning(detail)
+        return
+    on_event({"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(), "phase": "discover",
+              "shape": None, "lead": None, "turn": None, "event": "warn", "detail": detail})
+
+
+def open_model(cfg: ModelConfig, repo_path: str | None = None, on_event=None):
+    """The model for `cfg`. With `repo_path` (the repo being scanned or discussed), a local model folder
+    inside it is reported as a `warn` progress event before it is loaded; it is not refused."""
     if cfg.provider == "local":
+        if repo_path and os.path.exists(cfg.path) and model_inside(cfg.path, repo_path):
+            _warn_model_in_repo(cfg.path, on_event)
         from ..lm import model as lm_model   # MLX is imported inside `load`
         inner = lm_model.load(cfg.path, context_cap=cfg.context_cap)
         return LocalModel(inner, Path(cfg.path).name)

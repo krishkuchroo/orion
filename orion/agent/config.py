@@ -1,18 +1,19 @@
-"""Which model the agent talks to: `ORION_LLM_*` variables plus an optional `orion.toml` `[llm]` table.
+"""Which model the agent talks to: `ORION_LLM_*` variables plus the user's own `orion.toml` `[llm]` table.
 
-| setting     | environment          | `[llm]` key | default                |
-|-------------|----------------------|-------------|------------------------|
-| provider    | `ORION_LLM_PROVIDER` | `provider`  | `local` (or `openai`)  |
-| path        | `ORION_LLM_PATH`     | `path`      | `models/orion-lm-base` |
-| base_url    | `ORION_LLM_BASE_URL` | `base_url`  | none                   |
-| model       | `ORION_LLM_MODEL`    | `model`     | none                   |
-| context_cap | `ORION_LLM_CONTEXT`  | `context`   | 8000                   |
-| api_key     | `ORION_LLM_API_KEY`  | refused     | none                   |
+| setting     | environment          | `[llm]` key | default                                 |
+|-------------|----------------------|-------------|-----------------------------------------|
+| provider    | `ORION_LLM_PROVIDER` | `provider`  | `local` (or `openai`)                   |
+| path        | `ORION_LLM_PATH`     | `path`      | `~/.cache/orion/models/orion-lm-base`   |
+| base_url    | `ORION_LLM_BASE_URL` | `base_url`  | none                                    |
+| model       | `ORION_LLM_MODEL`    | `model`     | none                                    |
+| context_cap | `ORION_LLM_CONTEXT`  | `context`   | 8000                                    |
+| api_key     | `ORION_LLM_API_KEY`  | refused     | none                                    |
 
-The environment wins over the file. `orion.toml` is read from the current directory, which may be an
-untrusted checkout, so a file may only name a LOCAL `base_url`: code leaves the machine only for a remote
-endpoint the user put in `ORION_LLM_BASE_URL`. The API key comes from the environment only, so error messages here
-never echo a configured value: a key pasted into the wrong setting must not reach a terminal or a log.
+The file is `$ORION_CONFIG`, else `~/.config/orion/orion.toml`. It is never looked for in the current
+directory or in a scanned repo, so a checkout cannot choose the model, the endpoint or the model folder.
+`XDG_CACHE_HOME`, when absolute, replaces `~/.cache`; a relative `path` in the file is relative to the
+file. The environment wins over the file. The API key comes from the environment only, so error messages
+here never echo a configured value: a key pasted into the wrong setting must not reach a terminal or a log.
 """
 from __future__ import annotations
 
@@ -20,11 +21,11 @@ import os
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlsplit
 
-DEFAULT_PATH = "models/orion-lm-base"
 DEFAULT_CONTEXT_CAP = 8000
-CONFIG_FILE = "orion.toml"
+USER_CONFIG = "~/.config/orion/orion.toml"
 PROVIDERS = ("local", "openai")
 _FILE_KEYS = ("provider", "path", "base_url", "model", "context")
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
@@ -40,12 +41,23 @@ class ModelConfig:
     context_cap: int
 
 
-def _read_file(file: str | None) -> dict:
-    """The `[llm]` table of `file`, or of `./orion.toml` when it exists."""
-    if file is None:
-        if not os.path.isfile(CONFIG_FILE):
-            return {}
-        file = CONFIG_FILE
+def default_path(env: Mapping = os.environ) -> str:
+    """The one folder `orion model pull` fills and the agent loads, whatever the current directory."""
+    cache = env.get("XDG_CACHE_HOME", "")
+    if not os.path.isabs(cache):   # unset, empty or relative (the XDG spec says to ignore that)
+        cache = os.path.expanduser("~/.cache")
+    return os.path.join(cache, "orion", "models", "orion-lm-base")
+
+
+def model_inside(path: str, repo_path: str) -> bool:
+    """True when the model folder `path`, symlinks resolved, is `repo_path` or lies under it."""
+    model, repo = Path(path).expanduser().resolve(), Path(repo_path).resolve()
+    # samefile, not only ==: macOS file names are case-insensitive.
+    return any(p == repo or (p.exists() and repo.exists() and p.samefile(repo)) for p in (model, *model.parents))
+
+
+def _read_file(file: str) -> dict:
+    """The `[llm]` table of `file`."""
     with open(file, "rb") as f:
         data = tomllib.load(f)
     table = data.get("llm", {})
@@ -56,16 +68,14 @@ def _read_file(file: str | None) -> dict:
     if set(table) - set(_FILE_KEYS):
         # The unknown names are not printed: they are file content too.
         raise ValueError(f"{file}: unknown setting in [llm]; allowed: {', '.join(_FILE_KEYS)}")
-    url = table.get("base_url")
-    if isinstance(url, str) and url and not is_local_url(url):
-        # Refused even when the environment would override it; the URL itself is not echoed.
-        raise ValueError(f"{file}: [llm] base_url may only name a local endpoint; "
-                         "set a remote one in ORION_LLM_BASE_URL")
     return table
 
 
 def load_config(env: Mapping = os.environ, file: str | None = None) -> ModelConfig:
-    table = _read_file(file)
+    file = file or env.get("ORION_CONFIG")   # a file named by either must exist
+    if file is None and os.path.isfile(os.path.expanduser(USER_CONFIG)):
+        file = os.path.expanduser(USER_CONFIG)
+    table = _read_file(file) if file else {}
 
     def value(env_name: str, key: str, default=None):
         return env.get(env_name) or table.get(key, default)
@@ -80,7 +90,14 @@ def load_config(env: Mapping = os.environ, file: str | None = None) -> ModelConf
     if context_cap < 1:
         raise ValueError("ORION_LLM_CONTEXT / [llm] context must be a positive integer")
 
-    texts = {"path": value("ORION_LLM_PATH", "path", DEFAULT_PATH),
+    path = env.get("ORION_LLM_PATH")
+    if not path:
+        path = table.get("path")
+        if path in (None, ""):
+            path = default_path(env)
+        elif isinstance(path, str):   # anything else is rejected below
+            path = os.path.join(os.path.dirname(os.path.abspath(file)), os.path.expanduser(path))
+    texts = {"path": path,
              "base_url": value("ORION_LLM_BASE_URL", "base_url"),
              "model": value("ORION_LLM_MODEL", "model")}
     for key, text in texts.items():

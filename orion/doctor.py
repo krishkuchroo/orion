@@ -12,6 +12,7 @@ import shutil
 import socket
 import subprocess
 import sys
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import config
@@ -62,7 +63,7 @@ def _has_module(name: str) -> bool:
 
 def _check_model(cfg: llm_config.ModelConfig) -> tuple[str, str]:
     if cfg.provider == "local":
-        where = f"local model at {cfg.path}, context {cfg.context_cap}"
+        where = f"local model at {Path(cfg.path).resolve()}, context {cfg.context_cap}"
         if not os.path.exists(cfg.path):
             return "fail", f"{where}: not found; run `orion model pull`"
         if not (_has_module("mlx_lm") or cfg.path.endswith(".gguf")):

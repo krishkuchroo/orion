@@ -275,7 +275,8 @@ class MlxModel:
         self.constrain = bool(constrain)
         self.sampling = _resolve_sampling(self.model_dir, temperature, top_p, top_k)
 
-        self.model, self.tokenizer = mlx_load(self.model_dir)
+        # Remote code OFF (mlx_lm's default is on): a model folder can come from a scanned repo.
+        self.model, self.tokenizer = mlx_load(self.model_dir, tokenizer_config={"trust_remote_code": False})
         self._mx = mx
         self._sampler = make_sampler(temp=self.sampling["temperature"], top_p=self.sampling["top_p"],
                                      top_k=self.sampling["top_k"])
