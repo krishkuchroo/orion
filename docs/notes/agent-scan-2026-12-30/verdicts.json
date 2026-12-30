@@ -1,0 +1,286 @@
+[
+  {
+    "lead": {
+      "index": 0,
+      "shape": "AG",
+      "text": "The handler uses eval() on untrusted user input (req.body.preTax, req.body.afterTax, req.body.roth), which can execute arbitrary code. The code includes a commented-out fix using parseInt, suggesting the original eval usage is intentional and unguarded.",
+      "evidence": "app/routes/contributions.js:28 - 'const preTax = eval(req.body.preTax);' and similar lines for afterTax and roth.",
+      "confidence": "HIGH",
+      "source_uid": "384f5c71f53913513c6f3714d07b380e74bc7018",
+      "sink_uid": "384f5c71f53913513c6f3714d07b380e74bc7018",
+      "file": "app/routes/contributions.js",
+      "function": "ContributionsHandler",
+      "line": 28,
+      "cwe": "CWE-97",
+      "path": [
+        {
+          "file": "app/routes/contributions.js",
+          "function": "app/routes/contributions.js::program:ContributionsHandler",
+          "line": 28,
+          "code": "this.handleContributionsUpdate = (req, res, next) => {\n\n        /*jslint evil: true */\n        // Insecure use of eval() to parse inputs\n        const preTax = eval(req.body.preTax);\n        const afterTax = eval(req.body.afterTax);\n        const roth = eval(req.body.roth);\n\n        /*\n        //Fix for A1 -1 SSJS Injection attacks - uses alternate method to eval\n        const preTax = parseInt(req.body.preTax);\n        const afterTax = parseInt(req.body.afterTax);\n        const roth = parseInt(req.body.roth);\n        */\n        const {\n            userId\n        } = req.session;\n\n        //validate contributions\n        const validations = [isNaN(preTax), isNaN(afterTax), isNaN(roth), preTax < 0, afterTax < 0, roth < 0];\n        const isInvalid = validations.some(validation => validation);\n        if (isInvalid) {\n            return res.render(\"contributions\", {\n                updateError: \"Invalid contribution percentages\",\n                userId,\n                environmentalScr...",
+          "role": "sink"
+        }
+      ]
+    },
+    "decision": "INCONCLUSIVE",
+    "reason": "the lead says a guard is missing, but the graph's guard state for this place is \"unknown\", not \"false\", so not counted as confirmed. Its reason: The code explicitly uses eval() on untrusted user input (req.body.preTax, req.body.afterTax, req.body.roth) without any sanitization or parameterized approach, which allows arbitrary code execution.",
+    "evidence": "app/routes/contributions.js:32-34 - The function handleContributionsUpdate directly calls eval() on user-provided fields, enabling code injection.",
+    "sink_centrality": 0.0
+  },
+  {
+    "lead": {
+      "index": 1,
+      "shape": "AG",
+      "text": "The handler uses `eval()` on `req.body.afterTax`, which is tainted by user input, allowing arbitrary code execution.",
+      "evidence": "The flow shows a POST request to `/contributions` (line 52 in app/routes/index.js) that is guarded by `isLoggedIn`. The handler at line 33 in app/routes/contributions.js executes `eval(req.body.afterTax)`. Since `req.body.afterTax` comes directly from the request body without sanitization or validation, an attacker can inject arbitrary JavaScript code via this parameter, leading to code execution. This is a classic server-side code injection vulnerability.",
+      "confidence": "HIGH",
+      "source_uid": "846e8d25cde4648c27f7a9989fd26a8d8ab8794c",
+      "sink_uid": "846e8d25cde4648c27f7a9989fd26a8d8ab8794c",
+      "file": "app/routes/contributions.js",
+      "function": "app/routes/contributions.js::program:ContributionsHandler:<lambda>2",
+      "line": 33,
+      "cwe": "CWE-22",
+      "path": [
+        {
+          "file": "app/routes/contributions.js",
+          "function": "app/routes/contributions.js::program:ContributionsHandler:<lambda>2",
+          "line": 33,
+          "code": "eval(req.body.afterTax)",
+          "role": "sink"
+        }
+      ]
+    },
+    "decision": "CONFIRM",
+    "reason": "The code at app/routes/contributions.js:33 explicitly calls `eval()` on `req.body.afterTax`, which is directly taken from user input without sanitization, enabling arbitrary code execution.",
+    "evidence": "app/routes/contributions.js:33",
+    "sink_centrality": 0.0
+  },
+  {
+    "lead": {
+      "index": 2,
+      "shape": "AG",
+      "text": "The code uses eval() on request body input without proper sanitization, allowing arbitrary code execution",
+      "evidence": "Line 34 in app/routes/contributions.js uses eval(req.body.roth) to execute untrusted input directly, with commented-out safer alternatives using parseInt()",
+      "confidence": "HIGH",
+      "source_uid": "3e628943617c1a7621ce001ecb1be38794c310ef",
+      "sink_uid": "3e628943617c1a7621ce001ecb1be38794c310ef",
+      "file": "app/routes/contributions.js",
+      "function": "app/routes/contributions.js::program:ContributionsHandler:<lambda>2",
+      "line": 34,
+      "cwe": "CWE-416",
+      "path": [
+        {
+          "file": "app/routes/contributions.js",
+          "function": "app/routes/contributions.js::program:ContributionsHandler:<lambda>2",
+          "line": 34,
+          "code": "eval(req.body.roth)",
+          "role": "sink"
+        }
+      ]
+    },
+    "decision": "CONFIRM",
+    "reason": "The code explicitly uses eval() on untrusted request body input without any sanitizer or guard, and the safer alternatives using parseInt() are commented out.",
+    "evidence": "app/routes/contributions.js:32-34 shows eval() being called on req.body.preTax, req.body.afterTax, and req.body.roth without any input validation or sanitization.",
+    "sink_centrality": 0.0
+  },
+  {
+    "lead": {
+      "index": 3,
+      "shape": "AG",
+      "text": "The code directly assigns user-supplied `symbol` as a property key to the prototype chain without validation, enabling Prototype Pollution if an attacker can supply malicious symbols.",
+      "evidence": "app/data/research-dao.js:13 shows `this.getBySymbol = (symbol, callback) => {...}` where `symbol` is used directly as a property key without sanitization or validation, creating a Prototype Pollution vulnerability.",
+      "confidence": "MEDIUM",
+      "source_uid": "aaf02e6c135c12b8257515be2f5b26e37734ef2a",
+      "sink_uid": "aaf02e6c135c12b8257515be2f5b26e37734ef2a",
+      "file": "app/data/research-dao.js",
+      "function": "app/data/research-dao.js::program:ResearchDAO",
+      "line": 13,
+      "cwe": "CWE-1178",
+      "path": [
+        {
+          "file": "app/data/research-dao.js",
+          "function": "app/data/research-dao.js::program:ResearchDAO",
+          "line": 13,
+          "code": "this.getBySymbol = (symbol, callback) => {\n\n        const searchCriteria = () => {\n\n            if (symbol) {\n                console.log(\"in if symbol\");\n                return {\n                    symbol\n                };\n            }\n        };\n    }",
+          "role": "sink"
+        }
+      ]
+    },
+    "decision": "REJECT",
+    "reason": "The code stores the `symbol` in a local variable within a `return` statement, not directly as a property key on `this` or the prototype chain, preventing prototype pollution.",
+    "evidence": "app/data/research-dao.js:13-21 shows `symbol` is captured in a local variable and returned as part of an object literal, never used to access or modify prototype properties.",
+    "sink_centrality": 0.0
+  },
+  {
+    "lead": {
+      "index": 4,
+      "shape": "AG",
+      "text": "The code directly assigns user-supplied input to a prototype symbol without validation or sanitization, enabling Prototype Pollution.",
+      "evidence": "app/data/research-dao.js:20 assigns the user-provided 'symbol' variable directly to _tmp_1.symbol without any sanitization or validation, allowing an attacker to inject a prototype symbol.",
+      "confidence": "MEDIUM",
+      "source_uid": "183fd36027629a5d62fc972a870978fcb78dc2f5",
+      "sink_uid": "183fd36027629a5d62fc972a870978fcb78dc2f5",
+      "file": "app/data/research-dao.js",
+      "function": "<lambda>0:searchCriteria",
+      "line": 20,
+      "cwe": "CWE-117",
+      "path": [
+        {
+          "file": "app/data/research-dao.js",
+          "function": "app/data/research-dao.js::program:ResearchDAO:<lambda>0:searchCriteria",
+          "line": 20,
+          "code": "_tmp_1.symbol = symbol",
+          "role": "sink"
+        }
+      ]
+    },
+    "decision": "REJECT",
+    "reason": "The code at line 20 returns the 'symbol' variable directly, but it is not assigned to a prototype symbol (like Object.prototype or Array.prototype) in a way that modifies the prototype chain; it is simply returned as a property value. Prototype pollution requires mutating a prototype object, not just returning a property value.",
+    "evidence": "app/data/research-dao.js:20 returns the 'symbol' variable as a property value in the returned object, not by assigning it to a prototype symbol like Object.prototype or Array.prototype",
+    "sink_centrality": 0.0
+  },
+  {
+    "lead": {
+      "index": 5,
+      "shape": "AG",
+      "text": "The error handler assigns the error object directly to the 'error' variable without sanitization, which could allow prototype pollution if the error object contains prototype pollution payloads",
+      "evidence": "Line 11: error: err - assigns the error object directly without sanitization",
+      "confidence": "MEDIUM",
+      "source_uid": "b062bd3dd0b57f2d7d6cd4d21acfcbb80157b04f",
+      "sink_uid": "b062bd3dd0b57f2d7d6cd4d21acfcbb80157b04f",
+      "file": "app/routes/error.js",
+      "function": "app/routes/error.js::program:errorHandler",
+      "line": 11,
+      "cwe": "CWE-1177",
+      "path": [
+        {
+          "file": "app/routes/error.js",
+          "function": "app/routes/error.js::program:errorHandler",
+          "line": 11,
+          "code": "_tmp_0.error = err",
+          "role": "sink"
+        }
+      ]
+    },
+    "decision": "CONFIRM",
+    "reason": "The code assigns the entire error object directly to the 'error' variable, which is then passed to res.render, exposing it to prototype pollution if the error contains malicious prototype manipulation properties.",
+    "evidence": "app/routes/error.js:11: error: err - assigns the error object directly without sanitization, passing it to res.render without filtering or validation.",
+    "sink_centrality": 0.0
+  },
+  {
+    "lead": {
+      "index": 6,
+      "shape": "AG",
+      "text": "The function `tryDropCollection` takes a `name` parameter which is used directly in `db.dropCollection(name)` without validation or sanitization, allowing an attacker to inject prototype pollution via the collection name.",
+      "evidence": "The code at line 39-47 shows `tryDropCollection` accepting `name` and passing it directly to `db.dropCollection(name)` without any validation or sanitization. The flow F8 indicates that this can be reached from outside input without known guards, and the sink `_tmp_6 = .alloc` at line 40 suggests prototype pollution via the `db` object.",
+      "confidence": "MEDIUM",
+      "source_uid": "d0ff3910caa5bf1cbcc5d15e7b1aebc8c1091d44",
+      "sink_uid": "d0ff3910caa5bf1cbcc5d15e7b1aebc8c1091d44",
+      "file": "artifacts/db-reset.js",
+      "function": "tryDropCollection",
+      "line": 39,
+      "cwe": "CWE-1178",
+      "path": [
+        {
+          "file": "artifacts/db-reset.js",
+          "function": "artifacts/db-reset.js::program:tryDropCollection",
+          "line": 40,
+          "code": "_tmp_6 = .alloc",
+          "role": "sink"
+        }
+      ]
+    },
+    "decision": "REJECT",
+    "reason": "The code in artifacts/db-reset.js shows that tryDropCollection is only called with hardcoded collection names from a fixed array, not from external input.",
+    "evidence": "artifacts/db-reset.js:47-52 shows collectionNames is a hardcoded array of strings, and line 50 calls tryDropCollection(db, name) where name comes from this array, not from user input.",
+    "sink_centrality": 0.0
+  },
+  {
+    "lead": {
+      "index": 7,
+      "shape": "AG",
+      "text": "The code directly allocates memory using `.alloc` on potentially untrusted input without proper validation or sanitization, which could lead to prototype pollution vulnerabilities.",
+      "evidence": "app/data/allocations-dao.js:12 - `_tmp_0 = .alloc`",
+      "confidence": "MEDIUM",
+      "source_uid": "82ed0e90a2d5c096099acb0a0561ff06c5d2d660",
+      "sink_uid": "82ed0e90a2d5c096099acb0a0561ff06c5d2d660",
+      "file": "app/data/allocations-dao.js",
+      "function": "AllocationsDAO",
+      "line": 12,
+      "cwe": "CWE-1389",
+      "path": [
+        {
+          "file": "app/data/allocations-dao.js",
+          "function": "app/data/allocations-dao.js::program:AllocationsDAO",
+          "line": 12,
+          "code": "_tmp_0 = .alloc",
+          "role": "sink"
+        }
+      ]
+    },
+    "decision": "REJECT",
+    "reason": "The code does not use `.alloc()` to allocate memory from potentially untrusted input; instead, it uses MongoDB's `allocationsCol.update()` and `allocationsCol.find()` with parameterized-style document structures, and no prototype pollution vulnerability was found.",
+    "evidence": "app/data/allocations-dao.js:18-54 shows the `update` method using `allocationsCol.update()` with user-provided data as document fields, not via `.alloc()` or prototype manipulation; app/data/allocations-dao.js:57-84 shows `getByUserIdAndThreshold` using `allocationsCol.find()` with `$where` clauses but no `.alloc()` calls anywhere in the codebase.",
+    "sink_centrality": 0.0
+  },
+  {
+    "lead": {
+      "index": 8,
+      "shape": "AG",
+      "text": "The environmentalScripts variable is passed to the template rendering function without sanitization, which could lead to XSS if the variable contains unsanitized input",
+      "evidence": "Line 49 in app/routes/session.js passes environmentalScripts directly to res.render() without any validation or sanitization. The variable is imported from config/config.js and contains hardcoded script tags, but the lack of sanitization means if the configuration could be influenced or if the framework merges user input with this variable, it could lead to XSS vulnerabilities.",
+      "confidence": "LOW",
+      "source_uid": null,
+      "sink_uid": null,
+      "file": "app/routes/session.js",
+      "function": null,
+      "line": 49,
+      "cwe": "CWE-78",
+      "path": null
+    },
+    "decision": "CONFIRM",
+    "reason": "The code passes environmentalScripts directly to res.render() without sanitization, and the config file contains hardcoded script tags that could be executed if merged with user input",
+    "evidence": "app/routes/session.js:49 passes environmentalScripts to res.render(); app/routes/memos.js:30 passes environmentalScripts to res.render(); config/env/development.js:11 contains hardcoded script tags in environmentalScripts",
+    "sink_centrality": 0.0
+  },
+  {
+    "lead": {
+      "index": 9,
+      "shape": "AG",
+      "text": "The login endpoint receives user input directly from the request body without any validation or sanitization before passing it to the userDAO.validateLogin function, which could lead to injection attacks if the input is used unsafely.",
+      "evidence": "Lines 53-119 show the handleLoginRequest function accepting userName and password from req.body without any validation, sanitization, or input length checking before passing them to userDAO.validateLogin. The comments even mention potential log injection vulnerabilities that are commented out but indicate awareness of the issue.",
+      "confidence": "HIGH",
+      "source_uid": null,
+      "sink_uid": null,
+      "file": "app/routes/index.js",
+      "function": "app/routes/session.js::program:SessionHandler:<lambda>6",
+      "line": 34,
+      "cwe": "CWE-307",
+      "path": null
+    },
+    "decision": "CONFIRM",
+    "reason": "The code confirms that user input (userName, password) from req.body is passed directly to userDAO.validateLogin without validation or sanitization, and the log statement uses string concatenation which could lead to log injection.",
+    "evidence": "app/routes/session.js:53-119 shows handleLoginRequest extracting userName and password from req.body and passing them directly to userDAO.validateLine on line 58, with commented-out sanitization code on lines 66-80",
+    "sink_centrality": 0.0
+  },
+  {
+    "lead": {
+      "index": 10,
+      "shape": "AG",
+      "text": "The password is stored in plain text in the database without hashing or salting, allowing attackers to read passwords directly from the database",
+      "evidence": "Line 25 in app/data/user-dao.js stores the password directly from the request without any encryption. Lines 27-30 show a commented-out fix that uses bcrypt.hashSync() for proper password hashing, indicating this is an intentional oversight rather than a bug.",
+      "confidence": "HIGH",
+      "source_uid": null,
+      "sink_uid": null,
+      "file": "app/data/user-dao.js",
+      "function": "app/data/user-dao.js::program:UserDAO:<lambda>0",
+      "line": 25,
+      "cwe": "CWE-798",
+      "path": null
+    },
+    "decision": "CONFIRM",
+    "reason": "The code explicitly stores the raw password from the request in the user object without hashing, and includes a commented-out fix that demonstrates the intended (but currently unused) hashing implementation.",
+    "evidence": "app/data/user-dao.js:25-30",
+    "sink_centrality": 0.0
+  }
+]
