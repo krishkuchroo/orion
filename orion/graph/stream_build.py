@@ -101,7 +101,11 @@ def _structural(seg: dict, profile) -> tuple[list, list]:
     only real calls with a single callee (a strict subset, short 1638 edges on NodeGoat).
     SOURCE_FILE (-> DEFINED_IN) is synthesized from source_file.file_id. FLOWS_TO is excluded
     (Task 7 adds it)."""
-    proj = project_graphson(_seg_to_graphson(seg), profile=profile)
+    return _structural_from(seg, project_graphson(_seg_to_graphson(seg), profile=profile))
+
+
+def _structural_from(seg: dict, proj: dict) -> tuple[list, list]:
+    """`_structural` over an already projected segment (pass 1 also reads the projection's extras)."""
     nodes = list(proj["nodes"])
     edges = [e for e in proj["edges"] if e["label"] == "CONTAINS"]     # intra CONTAINS_CALL
     for call_id, callee_id in seg["call_edges"]:
@@ -170,12 +174,15 @@ def _read_cursor(work) -> int:
 
 # The pass-1 state a resume reloads. `nodes`/`edges` are the structural batch built so far (Option-2
 # holds it resident and persists ONCE at the end, so it must survive a crash to keep the envelope whole,
-# not just its FLOWS_TO). The rest are the seven cross-method tables the brief calls out. JSON coercions:
-# set -> sorted list (callgraph values, called, has_param, callback_fulls) and int dict keys -> str
+# not just its FLOWS_TO). The rest are the seven cross-method tables the brief calls out plus the two
+# overlay extras (callback_sites, method_annotations). JSON coercions:
+# set -> sorted list (callgraph and method_annotations values, called, has_param, callback_fulls) and
+# int dict keys -> str
 # (callee_edges, callgraph, method_fullname, method_vertices); both are reversed on reload so the
 # rehydrated tables EQUAL the uninterrupted build's exactly.
 def _write_tables(work, next_line, nodes, edges, callee_edges, callgraph, method_fullname,
-                  method_vertices, called, has_param, callback_fulls) -> None:
+                  method_vertices, called, has_param, callback_fulls,
+                  callback_sites, method_annotations) -> None:
     # `next_line` (== last_line_index + 1) is folded INTO this payload so the cursor and the tables are
     # one file that always reflects the SAME set of completed batches: there is no window where a torn
     # write leaves the cursor pointing before or after the persisted nodes/edges. The write is atomic
@@ -193,6 +200,8 @@ def _write_tables(work, next_line, nodes, edges, callee_edges, callgraph, method
         "called": sorted(called),
         "has_param": sorted(has_param),
         "callback_fulls": sorted(callback_fulls),
+        "callback_sites": callback_sites,
+        "method_annotations": {k: sorted(v) for k, v in method_annotations.items()},
     }
     dest = Path(work) / "tables.json"
     tmp = Path(work) / "tables.json.tmp"
@@ -207,6 +216,9 @@ def _read_tables(work) -> tuple:
     callgraph = defaultdict(set)
     for k, v in d["callgraph"].items():
         callgraph[int(k)] = set(v)
+    method_annotations = defaultdict(set)
+    for k, v in d["method_annotations"].items():
+        method_annotations[k] = set(v)
     return (
         d["nodes"], d["edges"],
         {int(k): v for k, v in d["callee_edges"].items()},
@@ -214,14 +226,16 @@ def _read_tables(work) -> tuple:
         {int(k): v for k, v in d["method_fullname"].items()},
         {int(k): v for k, v in d["method_vertices"].items()},
         set(d["called"]), set(d["has_param"]), set(d["callback_fulls"]),
+        d["callback_sites"], method_annotations,
     )
 
 
 def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
                    resume: bool = False, simulate_crash_after: Optional[int] = None,
                    mem_stats_path: Optional[str] = None) -> dict:
-    """Assemble the SAME `{"nodes","edges","entry_methods"}` envelope `project_graphson` returns for
-    the whole graph, but from the per-function stream. Two passes over `segments.jsonl`:
+    """Assemble the SAME `{"nodes","edges","entry_methods","callback_sites","method_annotations"}`
+    envelope `project_graphson` returns for the whole graph, but from the per-function stream. Two
+    passes over `segments.jsonl`:
 
       PASS 1 projects structural nodes/edges (Task 6) AND accumulates the cross-method tables the
         stitch needs — `callee_edges` (call id -> callee METHOD id, straight off each callsite's single
@@ -255,6 +269,8 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
     method_fullname: dict = {}                   # method_id -> FULL_NAME
     method_vertices: dict = {}                   # method_id -> its METHOD vertex (for the entry test)
     called: set = set(); has_param: set = set(); callback_fulls: set = set()
+    callback_sites: list = []                    # overlay extra: real calls passing a function argument
+    method_annotations = defaultdict(set)        # overlay extra: method FULL_NAME -> {annotation name}
     # Resume (Task 9): reload the durable cursor + pass-1 state and CONTINUE accumulating from there.
     # dict update / set union are additive, so continuing the merge from the reloaded tables yields the
     # same result as an uninterrupted run. A fresh run seeds the FILE nodes from the preamble; a resumed
@@ -263,7 +279,8 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
     if resume and out.exists() and (Path(work) / "tables.json").exists():
         start = _read_cursor(work)
         (nodes, edges, callee_edges, callgraph, method_fullname,
-         method_vertices, called, has_param, callback_fulls) = _read_tables(work)
+         method_vertices, called, has_param, callback_fulls,
+         callback_sites, method_annotations) = _read_tables(work)
     else:
         for f in _read_preamble(str(out))["files"]:
             nodes.append({"label": "FILE", "id": f["id"], "props": {"NAME": f["properties"].get("NAME")}})
@@ -281,8 +298,12 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
             # want to see. Only computed when the diagnostic hook is on, so the None path is untouched.
             window_peak_bytes = max(window_peak_bytes, _approx_bytes(batch))
         for i, seg in batch:
-            snodes, sedges = _structural(seg, profile)
+            proj = project_graphson(_seg_to_graphson(seg), profile=profile)
+            snodes, sedges = _structural_from(seg, proj)
             nodes.extend(snodes); edges.extend(sedges)
+            callback_sites.extend(proj["callback_sites"])
+            for full, names in proj["method_annotations"].items():
+                method_annotations[full].update(names)
             mid = seg["method_id"]
             method_fullname[mid] = _method_fullname(seg)
             method_vertices[mid] = next(v for v in seg["vertices"] if v["id"] == mid)
@@ -323,7 +344,8 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
         last_line_index = batch[-1][0]
         processed += len(batch)
         _write_tables(work, last_line_index + 1, nodes, edges, callee_edges, callgraph,
-                      method_fullname, method_vertices, called, has_param, callback_fulls)
+                      method_fullname, method_vertices, called, has_param, callback_fulls,
+                      callback_sites, method_annotations)
         if simulate_crash_after is not None and processed >= simulate_crash_after:
             raise SimulatedCrash(f"stop after {processed} segments (cursor at {last_line_index + 1})")
 
@@ -359,6 +381,7 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
             _approx_bytes(callee_edges) + _approx_bytes(callgraph)
             + _approx_bytes(method_fullname) + _approx_bytes(method_vertices)
             + _approx_bytes(called) + _approx_bytes(has_param) + _approx_bytes(callback_fulls)
+            + _approx_bytes(callback_sites) + _approx_bytes(method_annotations)
             + _approx_bytes(summaries))          # summaries still resident -> falls to repr-length proxy
         breakdown = {
             "window_peak_mb": window_peak_bytes / MB,
@@ -368,4 +391,7 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
         }
         Path(mem_stats_path).write_text(json.dumps(breakdown))
 
-    return {"nodes": nodes, "edges": edges, "entry_methods": entry_methods}
+    # Sorted like project_graphson's, so neither depends on segment order.
+    return {"nodes": nodes, "edges": edges, "entry_methods": entry_methods,
+            "callback_sites": sorted(callback_sites, key=lambda s: s["call"]),
+            "method_annotations": {k: sorted(method_annotations[k]) for k in sorted(method_annotations)}}

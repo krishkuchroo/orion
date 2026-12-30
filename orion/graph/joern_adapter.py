@@ -40,7 +40,7 @@ _MAPPED_EDGES = {
 }
 _NODE_PROPS = {
     "FILE": ["NAME"],
-    "METHOD": ["FULL_NAME", "NAME", "IS_EXTERNAL", "FILENAME", "LINE_NUMBER"],
+    "METHOD": ["FULL_NAME", "NAME", "IS_EXTERNAL", "FILENAME", "LINE_NUMBER", "LINE_NUMBER_END"],
     "CALL": ["METHOD_FULL_NAME", "NAME", "CODE", "LINE_NUMBER", "COLUMN_NUMBER"],
     "IMPORT": ["IMPORTED_AS", "IMPORTED_ENTITY", "CODE", "LINE_NUMBER"],
     "METHOD_PARAMETER_IN": ["NAME", "INDEX", "LINE_NUMBER", "CODE"],
@@ -323,11 +323,60 @@ def _entry_method_ids(g: dict) -> set:
     return _entry_method_ids_from(method_vertices, called, has_param, callback_fulls)
 
 
+def _callback_sites(g: dict, verts: dict) -> list[dict]:
+    """Every real call that passes a function as an argument:
+    {"call": id, "method_refs": [full_name, ...], "arg_names": [str, ...]}, the two lists parallel and
+    in argument order, sites sorted by call id. `arg_names` is the argument's source text (Joern's CODE).
+    A call and its arguments share one owning METHOD, so a stream segment yields its own sites whole."""
+    refs: dict = {}
+    for e in g.get("edges", []):
+        if e["label"] != "ARGUMENT":
+            continue
+        call_id, arg_id = _unwrap(e["outV"]), _unwrap(e["inV"])
+        call, arg = verts.get(call_id), verts.get(arg_id)
+        if call is None or arg is None or arg["label"] != "METHOD_REF":
+            continue
+        full = _clean(_prop(arg, "METHOD_FULL_NAME"))
+        if full is None or not _is_real_call(call["label"], _prop(call, "METHOD_FULL_NAME")):
+            continue
+        # A named argument has no position (ARGUMENT_INDEX -1): it follows the positional ones, in
+        # source ORDER. The producer omits ORDER at its default of -1, the export keeps it.
+        idx = _deepint(_prop(arg, "ARGUMENT_INDEX", -1))
+        order = _deepint(_prop(arg, "ORDER", -1))
+        refs.setdefault(call_id, []).append(
+            ((idx < 0, idx, order, arg_id), full, _clean(_prop(arg, "CODE")) or ""))
+    sites = []
+    for call_id in sorted(refs):
+        args = sorted(refs[call_id])
+        sites.append({"call": call_id, "method_refs": [full for _, full, _ in args],
+                      "arg_names": [name for _, _, name in args]})
+    return sites
+
+
+def _method_annotations(g: dict, verts: dict) -> dict[str, list[str]]:
+    """Method FULL_NAME -> its sorted annotation names; methods without annotations are omitted.
+    Only the METHOD's own ANNOTATION children count, not those on its parameters."""
+    names: dict[str, set] = {}
+    for e in g.get("edges", []):
+        if e["label"] != "AST":
+            continue
+        method, child = verts.get(_unwrap(e["outV"])), verts.get(_unwrap(e["inV"]))
+        if method is None or child is None or method["label"] != "METHOD" or child["label"] != "ANNOTATION":
+            continue
+        full, name = _prop(method, "FULL_NAME"), _clean(_prop(child, "NAME"))
+        if full is not None and name is not None:
+            names.setdefault(full, set()).add(name)
+    return {full: sorted(names[full]) for full in sorted(names)}
+
+
 def project_graphson(graphson: dict, profile=None) -> dict:
     """Reduce a raw Joern GraphSON graph to the compact adapter-input envelope
     {"nodes": [{label,id,props{}}], "edges": [{label,out,in,out_label,in_label}]}, keeping only
     the labels this adapter normalizes, plus synthesized FLOWS_TO taint edges. Each CALL node also
     carries a stamped `file_path` (bug-fix B3).
+
+    Envelope-only extras for the security overlay, which `normalize` ignores: METHOD
+    `LINE_NUMBER_END` (absent when Joern has none), `callback_sites` and `method_annotations`.
 
     `profile` (graph/profiles.Profile) drives framework-specific taint sourcing; when None the
     original Express-style `req`/`request` sourcing is used (behavior-preserving default)."""
@@ -356,6 +405,8 @@ def project_graphson(graphson: dict, profile=None) -> dict:
             props["file_path"] = call_files.get(_unwrap(v["id"]))
         elif label == "METHOD_PARAMETER_IN":
             props["method_full_name"] = param_method.get(_unwrap(v["id"]))
+        elif label == "METHOD" and props["LINE_NUMBER_END"] is None:
+            del props["LINE_NUMBER_END"]
         nodes.append({"label": label, "id": _unwrap(v["id"]), "props": props})
     edges = []
     for e in g.get("edges", []):
@@ -373,7 +424,9 @@ def project_graphson(graphson: dict, profile=None) -> dict:
         fn for e in entry_ids
         if (fn := _prop(verts[e], "FULL_NAME")) and verts.get(e) is not None
     })
-    return {"nodes": nodes, "edges": edges, "entry_methods": entry_methods}
+    return {"nodes": nodes, "edges": edges, "entry_methods": entry_methods,
+            "callback_sites": _callback_sites(g, verts),
+            "method_annotations": _method_annotations(g, verts)}
 
 
 # ─────────────────────────────── normalize ───────────────────────────────
@@ -382,6 +435,29 @@ def _clean(value):
     if value is None or not isinstance(value, str):
         return None
     return None if value in _EMPTY_PATHS else value
+
+
+def _call_location(props: dict) -> tuple[str, int, int, str]:
+    """(file_path, line, column, code) of an envelope CALL, with normalize's fallbacks."""
+    code = props.get("CODE") or props.get("NAME") or ""
+    line = props.get("LINE_NUMBER") if isinstance(props.get("LINE_NUMBER"), int) else 0
+    col = props.get("COLUMN_NUMBER") if isinstance(props.get("COLUMN_NUMBER"), int) else 0
+    fp = _clean(props.get("file_path")) or "<unknown>"
+    return fp, line, col, code
+
+
+def call_uid(scan_id: str, props: dict) -> str:
+    """The CpgCall uid of an envelope CALL node's props (the one rule; `normalize` uses it too)."""
+    return synthesize_uid(scan_id, "CALL", *_call_location(props))
+
+
+def param_uid(scan_id: str, props: dict) -> str:
+    """The CpgParameter uid of an envelope METHOD_PARAMETER_IN node's props (the one rule;
+    `normalize` uses it too). The owning method's full_name (it names the file too) keeps same-name,
+    same-line params of different methods apart; "<param>" only for a parameter with no METHOD parent."""
+    line = props.get("LINE_NUMBER") if isinstance(props.get("LINE_NUMBER"), int) else 0
+    owner = _clean(props.get("method_full_name")) or "<param>"
+    return synthesize_uid(scan_id, "METHOD_PARAMETER_IN", owner, line, 0, props.get("NAME"))
 
 
 def normalize(export: dict, scan_id: str, entry_funcs: list[str] | None = None,
@@ -438,12 +514,9 @@ def normalize(export: dict, scan_id: str, entry_funcs: list[str] | None = None,
     # ---- CALL -> CpgCall ----
     for n in (n for n in nodes if n["label"] == "CALL"):
         props_in = n["props"]
-        code = props_in.get("CODE") or props_in.get("NAME") or ""
         name = props_in.get("NAME") or ""
-        line = props_in.get("LINE_NUMBER") if isinstance(props_in.get("LINE_NUMBER"), int) else 0
-        col = props_in.get("COLUMN_NUMBER") if isinstance(props_in.get("COLUMN_NUMBER"), int) else 0
-        fp = _clean(props_in.get("file_path")) or "<unknown>"
-        uid = synthesize_uid(scan_id, "CALL", fp, line, col, code)
+        fp, line, col, code = _call_location(props_in)
+        uid = call_uid(scan_id, props_in)
         b.emit_node("CpgCall", {
             "uid": uid, "name": name, "code": code,
             "method_full_name": props_in.get("METHOD_FULL_NAME") or "<unknownFullName>",
@@ -455,11 +528,7 @@ def normalize(export: dict, scan_id: str, entry_funcs: list[str] | None = None,
         name = n["props"].get("NAME")
         if name is None:
             continue
-        line = n["props"].get("LINE_NUMBER") if isinstance(n["props"].get("LINE_NUMBER"), int) else 0
-        # The owning method's full_name (it names the file too) keeps same-name, same-line params of
-        # different methods apart; "<param>" only for a parameter with no METHOD parent.
-        owner = _clean(n["props"].get("method_full_name")) or "<param>"
-        uid = synthesize_uid(scan_id, "METHOD_PARAMETER_IN", owner, line, 0, name)
+        uid = param_uid(scan_id, n["props"])
         p = {"uid": uid, "name": name}
         idx = n["props"].get("INDEX")
         if isinstance(idx, int):
