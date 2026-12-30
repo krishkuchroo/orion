@@ -3,6 +3,7 @@ name = "orion"
 version = "0.1.0"
 description = "Standalone GraphRAG code-security scanner: build a code graph, discover vulns by querying it, verify each independently."
 requires-python = ">=3.12"
+license = "Apache-2.0"
 dependencies = [
     "neo4j>=5.0",
     "fastmcp>=2.0",
@@ -38,7 +39,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["orion", "orion.graph", "orion.lm", "orion.runtime"]
+packages = ["orion", "orion.graph", "orion.lm", "orion.runtime", "orion.ui", "orion.agent"]
 
 [tool.setuptools.package-data]
 # Krish's Orion-LM system prompt ships with the package (format.system_message reads it).

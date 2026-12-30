@@ -27,6 +27,26 @@ ambiguity warning landed this session. Validated beyond NodeGoat: a full PyGoat 
 confirmed 20 findings incl. 6 known-vuln deps, no framework-specific tuning. First commit to `main`
 this session (the earlier "nothing committed" rule lifted at Love Kush's request).
 
+## New day (2026-12-30)
+
+Spec: `docs/superpowers/specs/2026-12-30-new-day-design.md`. Plans:
+`docs/superpowers/plans/2026-12-30-new-day-*.md`. Rules for this work:
+
+- **Git:** branch, then pull request into `new-day`. Push only to remote `krish`, never `origin`. No
+  AI attribution in commits or pull requests.
+- **Additive only:** nothing existing is renamed, removed or re-ranked. Do not edit `NODE_KEY`,
+  `strategies.SCHEMA`, `verify._SCHEMA_BLOCK`, `orion/lm/schema_card.txt`,
+  `orion/lm/system_prompt.txt` or `orion/lm/prompter.py`.
+- **Same graph:** FLOWS_TO edges, the `CandidateFlow` set and `rank`, `Chunk` nodes and `get_schema`
+  output stay identical; `tests/test_schema_contract.py`, `tests/test_stream_build.py` (217 NodeGoat,
+  1075 PyGoat) and `tests/golden/` pass unmodified.
+- **Tests:** `./.venv/bin/python -m pytest -m "not slow" -q` is green before every commit. Live tests
+  run only through the `live_neo4j` / `live_neo4j_writes` guards in `tests/conftest.py`; never write
+  to Neo4j from an unguarded test.
+- **Safety:** repo text is untrusted (it reaches a model only through `orion.lm.format._s` or
+  `code_block`); API keys come from the environment only and are never logged or written to a run
+  folder; macOS and Linux only.
+
 ## Open-weight study (branch `eval/open-weight-study`, started 2026-09-17)
 
 Design of record: `docs/superpowers/specs/2026-09-17-open-weight-eval-design.md`; implementation plan:
