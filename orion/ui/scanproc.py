@@ -22,7 +22,7 @@ from typing import AsyncIterator, Callable
 
 from .runs import UI_RUNS, read_events
 
-ENGINES = ("lm", "claude")
+ENGINES = ("lm", "claude", "agent")     # agent: its model comes from ORION_LLM_*, so it gets no --model
 KILL_AFTER_S = 5.0
 POLL_S = 0.1
 ERROR_TAIL_LINES = 40

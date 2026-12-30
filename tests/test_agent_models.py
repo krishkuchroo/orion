@@ -1,6 +1,7 @@
 """Model adapters (orion/agent/models.py) and `orion model pull`. No network, no MLX."""
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import subprocess
@@ -303,3 +304,171 @@ def test_model_pull_download_failure_is_one_line(hub, monkeypatch, capsys):
     assert cli.main(["model", "pull"]) != 0
     err = capsys.readouterr().err.strip()
     assert "\n" not in err and "no route" in err
+
+
+# ─────────────────────────────── streaming (chat) ───────────────────────────────
+def _sse(*chunks, done=True):
+    lines = [f"data: {json.dumps(c)}\n\n" for c in chunks] + (["data: [DONE]\n\n"] if done else [])
+    return "".join(lines).encode()
+
+
+def fake_stream(pieces, usage=None, done=True, finish=True):
+    chunks = [{"choices": [{"delta": {"role": "assistant"}}]},
+              *({"choices": [{"delta": {"content": p}}]} for p in pieces)]
+    if finish:
+        chunks.append({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+    if usage:
+        chunks.append({"choices": [], "usage": usage})
+    return fake_opener(b": keep-alive\n\n" + _sse(*chunks, done=done))
+
+
+def test_streaming_calls_on_token_and_returns_the_whole_text():
+    m = models.OpenAICompatModel("http://x/v1", "m", opener=fake_stream(["It ", "works."]))
+    seen = []
+    r = m.generate(MSGS, on_token=seen.append)
+    assert seen == ["It ", "works."] and r.text == "It works."
+    assert (r.prompt_tokens, r.completion_tokens, r.cached_tokens) == (-1, -1, 0)      # none reported, none guessed
+    body = json.loads(fake_opener.last_request.data)
+    assert body["stream"] is True and body["stream_options"] == {"include_usage": True}
+
+
+def test_streaming_reads_the_usage_the_endpoint_reports():
+    usage = {"prompt_tokens": 40, "completion_tokens": 2, "prompt_tokens_details": {"cached_tokens": 8}}
+    r = models.OpenAICompatModel("http://x/v1", "m", opener=fake_stream(["a", "b"], usage=usage)).generate(
+        MSGS, on_token=lambda piece: None)
+    assert (r.text, r.prompt_tokens, r.completion_tokens, r.cached_tokens) == ("ab", 40, 2, 8)
+
+
+def test_streaming_stops_reading_when_asked():
+    seen = []
+    m = models.OpenAICompatModel("http://x/v1", "m", opener=fake_stream(["a", "b", "c"]))
+    stop = iter([False, False, True, True, True])       # asked before the request, then after each piece
+    r = m.generate(MSGS, on_token=seen.append, should_stop=lambda: next(stop))
+    assert seen == ["a"] and r.text == "a"
+
+
+def test_a_stream_without_done_is_complete_once_it_has_a_finish_reason():
+    m = models.OpenAICompatModel("http://x/v1", "m", opener=fake_stream(["ok"], done=False))
+    assert m.generate(MSGS, on_token=lambda piece: None).text == "ok"
+
+
+def test_a_dropped_stream_raises():
+    m = models.OpenAICompatModel("http://x/v1", "m", api_key="sk-secret",
+                                 opener=fake_stream(["half an ans"], done=False, finish=False))
+    seen = []
+    with pytest.raises(RuntimeError, match="closed the stream early") as e:
+        m.generate(MSGS, on_token=seen.append)
+    assert seen == ["half an ans"] and "sk-secret" not in str(e.value)
+
+
+def test_a_connection_lost_while_streaming_raises():
+    class Broken(io.BytesIO):
+        def __iter__(self):
+            yield b'data: {"choices":[{"delta":{"content":"half"}}]}\n'
+            raise ConnectionResetError("reset by peer, Authorization: Bearer sk-secret")
+
+    m = models.OpenAICompatModel("http://x/v1", "m", api_key="sk-secret", opener=lambda request, timeout=None: Broken())
+    with pytest.raises(RuntimeError, match="ConnectionResetError") as e:
+        m.generate(MSGS, on_token=lambda piece: None)
+    assert "sk-secret" not in str(e.value)
+
+
+@pytest.mark.parametrize("body, match", [
+    (b"data: not json\n\n", "cannot be read"),
+    (_sse({"error": {"message": "overloaded"}}, done=False), "failed while streaming")])
+def test_a_broken_stream_is_an_error(body, match):
+    m = models.OpenAICompatModel("http://x/v1", "m", opener=fake_opener(body))
+    with pytest.raises(RuntimeError, match=match):
+        m.generate(MSGS, on_token=lambda piece: None)
+
+
+def test_json_mode_is_sent_only_when_asked_for():
+    m = models.OpenAICompatModel("http://x/v1", "m", opener=fake_opener(REPLY_NO_USAGE))
+    m.generate(MSGS)
+    assert "response_format" not in json.loads(fake_opener.last_request.data)
+    cfg = _cfg("openai", base_url="http://localhost/v1", model="big", json_mode=True)
+    m = models.open_model(cfg)
+    m._opener = fake_opener(REPLY_NO_USAGE)
+    m.generate(MSGS)
+    assert json.loads(fake_opener.last_request.data)["response_format"] == {"type": "json_object"}
+
+
+# ─────────────────────────────── reply prefill (local model) ───────────────────────────────
+class FakeMlx:
+    """The parts of `MlxModel` that the prefilled path drives; a token is one character."""
+    backend, context_cap, eos_ids = "mlx", 100, {0}
+
+    def __init__(self, reply):
+        self.reply, self.decoded_with, self.resets = reply, None, 0
+        self._cache_tokens, self._last, self._last_stop_text = [], None, None
+        self.tokenizer = types.SimpleNamespace(decode=lambda ids: "".join(chr(i) for i in ids if i))
+
+    def prompt_text(self, messages):
+        return "<user>" + messages[-1]["content"] + "<assistant>"
+
+    def _tokens_for(self, text):
+        self.prompt = text
+        return [ord(c) for c in text], False
+
+    def _prepare_cache(self, toks):
+        return toks, 0
+
+    def _decode(self, suffix, processors, on_token=None, should_stop=None):
+        self.decoded_with = processors
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        if on_token:
+            on_token(self.reply)
+        return [ord(c) for c in self.reply] + [0]
+
+    def _check_offsets(self, expected):
+        assert expected == len(self._cache_tokens)
+
+    def reset_cache(self):
+        self.resets += 1
+
+    def generate(self, messages, *, constrain=None, on_token=None, should_stop=None):
+        return GenResult(text="plain", prompt_tokens=1, completion_tokens=1, cached_tokens=0)
+
+
+def test_prefill_starts_the_reply_with_the_action_opening():
+    inner = FakeMlx('find_function","name":"login"}')
+    m = models.LocalModel(inner, "base", prefill=models.ACTION_PREFILL)
+    seen = []
+    r = m.generate([{"role": "user", "content": "hi"}], constrain=False, on_token=seen.append)
+    assert r.text == '{"action":"find_function","name":"login"}' and "".join(seen) == r.text
+    assert inner.prompt == '<user>hi<assistant>{"action":"' and inner.decoded_with is None
+    assert r.prompt_tokens == len(inner.prompt) and r.completion_tokens == len(inner.reply) + 1
+    assert inner._last == (inner.prompt, inner.reply) and inner._last_stop_text == ""
+
+
+def test_prefill_is_off_by_default_and_never_used_for_constrained_or_non_mlx_models():
+    inner = FakeMlx("x")
+    assert models.LocalModel(inner, "base").generate(MSGS, constrain=False).text == "plain"
+    assert models.LocalModel(inner, "base", prefill="{").generate(MSGS, constrain=True).text == "plain"
+    inner.backend = "llama"
+    assert models.LocalModel(inner, "base", prefill="{").generate(MSGS, constrain=False).text == "plain"
+
+
+def test_prefill_resets_the_cache_on_a_failure_and_refuses_a_prompt_that_is_too_long():
+    inner = FakeMlx(RuntimeError("metal died"))
+    m = models.LocalModel(inner, "base", prefill="{")
+    with pytest.raises(RuntimeError, match="metal died"):
+        m.generate(MSGS, constrain=False)
+    assert inner.resets == 1
+    with pytest.raises(ContextOverflow):
+        m.generate([{"role": "user", "content": "x" * 200}], constrain=False)
+    assert inner.resets == 1
+
+
+def test_prefill_and_json_mode_switches(tmp_path):
+    env = {"ORION_CONFIG": str(tmp_path / "orion.toml")}
+    (tmp_path / "orion.toml").write_text("")
+    cfg = config.load_config(env)
+    assert cfg.prefill is None and cfg.json_mode is False and config.prefill_on(cfg) is config.PREFILL_DEFAULT is False
+    on = config.load_config({**env, "ORION_LLM_PREFILL": "1", "ORION_LLM_JSON_MODE": "true"})
+    assert on.prefill is True and on.json_mode is True and config.prefill_on(on) is True
+    assert config.prefill_on(dataclasses.replace(on, provider="openai")) is False       # never for an endpoint
+    assert config.load_config({**env, "ORION_LLM_PREFILL": "0"}).prefill is False
+    with pytest.raises(ValueError, match="ORION_LLM_PREFILL"):
+        config.load_config({**env, "ORION_LLM_PREFILL": "maybe"})

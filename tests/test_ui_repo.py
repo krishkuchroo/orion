@@ -86,3 +86,60 @@ def test_clone_argv_and_destination(tmp_path):
 def test_is_git_url():
     assert repo.is_git_url("https://github.com/a/b") and repo.is_git_url("git@github.com:a/b.git")
     assert not repo.is_git_url("/Users/me/code") and not repo.is_git_url("./rel")
+
+
+# ─────────────────────────────── the agent engine ───────────────────────────────
+def _model_dir(tmp_path, weights=True):
+    model = tmp_path / "agent-model"
+    model.mkdir()
+    if weights:
+        (model / "model.safetensors").write_text("x")
+    return str(model)
+
+
+def _llm_env(monkeypatch, tmp_path, **env):
+    for name in ("ORION_LLM_PROVIDER", "ORION_LLM_PATH", "ORION_LLM_BASE_URL", "ORION_LLM_MODEL", "ORION_LLM_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    config = tmp_path / "orion.toml"          # an empty file, so the user's own is never read
+    config.write_text("")
+    monkeypatch.setenv("ORION_CONFIG", str(config))
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_agent_engine_is_available_with_a_local_model_on_disk(tmp_path, monkeypatch):
+    _llm_env(monkeypatch, tmp_path, ORION_LLM_PATH=_model_dir(tmp_path))
+    info = repo.inspect(_mk(tmp_path / "r", "go.mod", "main.go"), str(tmp_path))      # any language Joern builds
+    assert info["engines"]["agent"] == {"available": True, "reason": None}
+    assert set(info["engines"]) == {"lm", "claude", "agent"}
+
+
+def test_agent_engine_is_available_with_an_endpoint(tmp_path, monkeypatch):
+    _llm_env(monkeypatch, tmp_path, ORION_LLM_PROVIDER="openai", ORION_LLM_BASE_URL="http://localhost:8080/v1",
+             ORION_LLM_MODEL="m", ORION_LLM_API_KEY="sk-secret-value")
+    info = repo.inspect(_mk(tmp_path / "r", "package.json"), str(tmp_path))
+    assert info["engines"]["agent"] == {"available": True, "reason": None}
+
+
+@pytest.mark.parametrize("env, reason", [
+    ({"ORION_LLM_PATH": "/nonexistent/model"}, "not found"),
+    ({"ORION_LLM_PROVIDER": "openai"}, "ORION_LLM_BASE_URL"),
+    ({"ORION_LLM_PROVIDER": "bogus"}, "did not load"),
+])
+def test_agent_engine_says_why_the_model_does_not_resolve(tmp_path, monkeypatch, env, reason):
+    _llm_env(monkeypatch, tmp_path, **env)
+    agent = repo.inspect(_mk(tmp_path / "r", "package.json"), str(tmp_path))["engines"]["agent"]
+    assert agent["available"] is False and reason in agent["reason"]
+
+
+def test_agent_engine_needs_weights_in_the_model_folder(tmp_path, monkeypatch):
+    _llm_env(monkeypatch, tmp_path, ORION_LLM_PATH=_model_dir(tmp_path, weights=False))
+    agent = repo.inspect(_mk(tmp_path / "r", "package.json"), str(tmp_path))["engines"]["agent"]
+    assert agent["available"] is False and "no weights" in agent["reason"]
+
+
+def test_agent_engine_needs_a_repo_and_a_language(tmp_path, monkeypatch):
+    _llm_env(monkeypatch, tmp_path, ORION_LLM_PATH=_model_dir(tmp_path))
+    assert repo.inspect(_mk(tmp_path / "r", "README.md"), str(tmp_path))["engines"]["agent"] == {
+        "available": False, "reason": "no language marker found in this repo"}
+    assert repo.inspect(str(tmp_path / "nope"), str(tmp_path))["engines"]["agent"]["available"] is False

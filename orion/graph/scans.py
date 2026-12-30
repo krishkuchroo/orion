@@ -179,13 +179,18 @@ def expected_profile(engine: str, repo: str | None) -> str | None:
     if repo is None:
         return None
     base = profiles.select_profile(repo)
-    return profiles.with_lm_sinks(base).name if engine == "lm" else base.name
+    # The agent engine reads the same graph as the lm engine, so one build serves both.
+    return profiles.with_lm_sinks(base).name if engine in ("lm", "agent") else base.name
 
 
 def _rebuild_hint(engine: str, repo: str | None) -> str:
     cmd = f"orion scan {repo or '<repo>'}"
     if engine == "lm":
         cmd += " --engine lm --model <path>"
+    # ---- agent scan engine ----
+    if engine == "agent":
+        cmd += " --engine agent"
+    # ---- end agent scan engine ----
     return f"rebuild it with: {cmd}"
 
 
