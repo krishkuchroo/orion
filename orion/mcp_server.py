@@ -130,6 +130,8 @@ def get_schema() -> dict:
 # Off unless the server is started with ORION_MCP_AGENT_TOOLS=1. The Claude fleet starts this server too, with
 # `--permission-mode bypassPermissions`, and in that mode a tool its allowlist leaves out can still be called:
 # what must not reach the fleet must not be registered. The `*_impl` functions are always here.
+# Set the variable only in the MCP client's own `env` block. Never export it in a shell that runs
+# `orion scan --engine claude`: the server the fleet starts inherits that environment.
 import inspect  # noqa: E402 -- this block is kept apart from the tools above
 import os  # noqa: E402
 from typing import Annotated  # noqa: E402
