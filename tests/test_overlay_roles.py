@@ -10,6 +10,7 @@ import copy
 import json
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -207,6 +208,14 @@ def test_method_props_carry_the_end_line():
     assert plan.scan_id == SID and plan.file_props == [] and plan.flow_props == []
 
 
+@pytest.mark.parametrize("ends", [(9, None), (None, 9)])
+def test_a_repeated_method_keeps_its_known_end_line(tmp_path, ends):
+    e = Env()
+    for end in ends:
+        e.method("a.js::h", "h", "a.js", 1, end)
+    assert [r["line_end"] for r in _plan(e, tmp_path).method_props] == [9]
+
+
 def test_has_param_edges(tmp_path):
     e = Env()
     e.method("a.js::h", "h", "a.js")
@@ -323,7 +332,9 @@ def test_handler_needs_a_unique_name(express_repo):
 
 
 @pytest.mark.parametrize("name, code, want", [
-    ("use", "app.use(jwtCheck, show)", ("true", None, None, ["jwtCheck"])),
+    ("use", "app.use('/x', jwtCheck, show)", ("true", "/x", None, ["jwtCheck"])),
+    ("use", "app.use(jwtCheck, show)", ("unknown", None, None, [])),    # middleware, not a route
+    ("use", "app.use(show)", ("unknown", None, None, [])),
     ("all", "app.all('/x', show)", ("false", "/x", None, [])),
     ("get", "router.route('/x').get(isAdmin, show)", ("true", "/x", "GET", ["isAdmin"])),
     ("get", "app.get('/x', [isAuth, load], show)", ("true", "/x", "GET", ["isAuth"])),
@@ -355,14 +366,60 @@ def test_a_typed_express_call_needs_no_path_literal(express_repo):
     assert (row["guarded"], row["route"], row["http_method"]) == ("false", None, "GET")
 
 
-def test_one_guarded_route_is_enough(express_repo):
-    """NodeGoat serves one handler at "/" (no guard) and at "/dashboard" (guarded)."""
+def test_one_open_route_leaves_the_handler_open(express_repo):
+    """NodeGoat serves one handler at "/" (no guard) and at "/dashboard" (guarded): there is an open way in.
+    The route shown is the one that decides the value."""
     e = Env()
     e.method("s.js::welcome", "welcome", "s.js")
-    e.call("get", 'app.get("/dashboard", isLoggedIn, s.welcome)', line=44)
-    e.call("get", 'app.get("/", s.welcome)', line=30)
+    e.call("get", 'app.get("/a-dashboard", isLoggedIn, s.welcome)', line=4)
+    e.call("post", 'app.post("/", s.welcome)', line=30)
+    e.call("get", 'app.get("/later", s.welcome)', line=31)
+    plan = _plan(e, express_repo)
+    row = _entry(plan, "s.js::welcome")
+    assert (row["guarded"], row["route"], row["http_method"]) == ("false", "/", "POST")
+    assert [g["name"] for g in _guards(plan)] == ["isLoggedIn"]
+
+
+def test_every_route_guarded_is_guarded(express_repo):
+    e = Env()
+    e.method("s.js::welcome", "welcome", "s.js")
+    e.call("get", 'app.get("/b", isLoggedIn, s.welcome)', line=44)
+    e.call("get", 'app.get("/a", isAdmin, s.welcome)', line=30)
     row = _entry(_plan(e, express_repo), "s.js::welcome")
-    assert (row["guarded"], row["route"]) == ("true", "/")
+    assert (row["guarded"], row["route"]) == ("true", "/a")
+
+
+def test_a_dotted_handler_is_never_settled_by_the_calling_file(express_repo):
+    e = Env()
+    e.method("a.js::index", "index", "a.js")
+    e.method("users.js::index", "index", "users.js")
+    e.call("get", "app.get('/u', isAuth, users.index)", "a.js")
+    plan = _plan(e, express_repo)
+    assert {x["guarded"] for x in plan.entry_props} == {"unknown"}
+
+
+@pytest.mark.parametrize("last", ["wrap(show)", "ctl.missing"])
+def test_an_inline_middleware_is_not_the_handler_of_an_unresolved_route(express_repo, last):
+    e = Env()
+    e.method("a.js::mw", "mw", "a.js")
+    e.call("get", "app.get('/x', function mw(q, r, n) { n() }, " + last + ")", refs=[("a.js::mw", "mw")])
+    assert _entry(_plan(e, express_repo), "a.js::mw") == {
+        "uid": schema.synthesize_uid(SID, "ENTRYPOINT", "a.js::mw", 0, 0, "structural"),
+        "guarded": "unknown", "route": None, "http_method": None}
+
+
+@pytest.mark.parametrize("middleware, guard", [
+    ("isLoggedIn", True), ("requireAuth", True), ("checkPermissions", True), ("OAuth.check", True),
+    ("passport.authenticate('x')", True), ("ensure_authenticated", True), ("isJWTValid", True),
+    ("requireRole('editor')", True), ("authorize(['a'])", True), ("mw.authorization", True),
+    ("loadAuthor", False), ("rateLimit({message: 'login later'})", False), ("validate({token: String})", False),
+    ("tokenize", False), ("badmin", False), ("log('auth')", False),
+])
+def test_guard_words_match_whole_words_of_the_callee(express_repo, middleware, guard):
+    e = Env()
+    e.method("a.js::show", "show", "a.js")
+    e.call("get", f"app.get('/x', {middleware}, show)")
+    assert _entry(_plan(e, express_repo), "a.js::show")["guarded"] == ("true" if guard else "false")
 
 
 # ─────────────────────────────── guards: decorators ───────────────────────────────
@@ -423,6 +480,54 @@ def test_django_paths(django_repo):
                    lost: ("unknown", None, None)}
     assert sorted((g["name"], g["file_path"], g["line"]) for g in _guards(plan)) == [
         ("login_required", "v.py", 68), ("user_passes_test", "urls.py", 6)]
+
+
+def test_an_unknown_decorator_is_unknown_and_a_known_harmless_one_is_not(django_repo):
+    e = Env()
+    custom = _decorated(e, "v.py", "transfer", 20, ["authentication_decorator", "csrf_exempt"])
+    plain = _decorated(e, "v.py", "hook", 30, ["csrf_exempt", "require_http_methods(['POST'])"])
+    both = _decorated(e, "v.py", "both", 40, ["custom", "login_required"])
+    wrapped = e.method("v.py:<module>.wrapped", "wrapped", "v.py", 80)
+    for i, (path, view) in enumerate((("t", "views.transfer"), ("h", "views.hook"), ("b", "views.both"),
+                                      ("w", "cache_page(60)(views.wrapped)"))):
+        e.call("path", f"path('{path}', {view})", "urls.py", i + 1)
+    plan = _plan(e, django_repo, profiles.GENERIC)
+    assert {f: (_entry(plan, f)["guarded"], _entry(plan, f)["route"]) for f in (custom, plain, both, wrapped)} == {
+        custom: ("unknown", "t"), plain: ("false", "h"), both: ("true", "b"), wrapped: ("false", "w")}
+
+
+def test_an_unknown_flask_decorator_counts_only_below_the_route(flask_repo):
+    e = Env()
+    below = _decorated(e, "app.py", "below", 12, ["app.route('/b')", "custom"])
+    above = _decorated(e, "app.py", "above", 22, ["custom", "app.route('/a')"])
+    twice = _decorated(e, "app.py", "twice", 32, ["app.route('/1')", "app.route('/2')"])
+    plan = _plan(e, flask_repo, profiles.GENERIC)
+    assert [_entry(plan, f)["guarded"] for f in (below, above, twice)] == ["unknown", "false", "false"]
+
+
+# ─────────────────────────────── untrusted text ───────────────────────────────
+def test_nested_templates_do_not_raise_in_a_python_pack(django_repo):
+    e = Env()
+    e.method("v.py:<module>.show", "show", "v.py")
+    e.call("path", "path(" + "`${" * 5000 + ", show)", "urls.py")
+    e.call("path", "path(" + "`${" * 5000 + "}`" * 5000 + ", show)", "urls.py", 3)
+    e.call("path", "path('x', " + "`${" * 5000 + ", show)", "urls.py", 2)
+    assert {x["guarded"] for x in _plan(e, django_repo, profiles.GENERIC).entry_props} == {"unknown"}
+
+
+def test_deep_wrapping_is_unknown_and_cheap(django_repo):
+    n = 3000
+    e = Env()
+    full = e.method("v.py:<module>.deep", "deep", "v.py", 9)
+    show = e.method("v.py:<module>.show", "show", "v.py", 19)
+    text = "csrf_exempt(" * n + "def deep(...)" + ")" * n
+    e.call("<operator>.assignment", f"deep = {text}", "v.py", 9, full="<operator>.assignment")
+    e.call("path", "path('d', views.deep)", "urls.py", 1)
+    e.call("path", "path('s', " + "login_required(" * n + "views.show" + ")" * n + ")", "urls.py", 2)
+    start = time.perf_counter()
+    plan = _plan(e, django_repo, profiles.GENERIC)
+    assert time.perf_counter() - start < 2
+    assert _entry(plan, full)["guarded"] == _entry(plan, show)["guarded"] == "unknown"
 
 
 # ─────────────────────────────── guards: annotations ───────────────────────────────

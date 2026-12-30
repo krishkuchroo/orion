@@ -173,12 +173,14 @@ class RoleVocab:
 _EXPRESS_PACK = GuardPack(
     "express", "middleware",
     ("get", "post", "put", "delete", "patch", "all", "use"),
-    ("auth", "login", "loggedin", "admin", "permission", "jwt", "token", "session", "passport"),
+    ("auth", "authenticate", "authenticated", "authentication", "authorize", "authorized", "authorization",
+     "login", "loggedin", "admin", "permission", "role", "jwt", "token", "session", "passport"),
 )
 _FLASK_PACK = GuardPack(
     "flask", "decorator",
     ("route", "get", "post", "put", "delete"),
-    ("login_required", "roles_required", "permission_required", "jwt_required", "auth"),
+    ("login_required", "roles_required", "permission_required", "jwt_required", "auth",
+     "authenticate", "authenticated", "authentication", "authorize", "authorized", "authorization"),
 )
 _DJANGO_PACK = GuardPack(
     "django", "decorator",

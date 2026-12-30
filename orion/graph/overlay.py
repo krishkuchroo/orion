@@ -10,8 +10,9 @@ separate, add-only stage: it never changes the batch, and it never talks to a da
   zoom     Repo and Folder nodes, and counts that roll up from functions to the repo
 
 Guards are evidence, not a verdict. `EntryPoint.guarded` is "true" when a route registration that
-names the handler also names a guard, "false" when it names none that we know, and "unknown" when no
-route registration could be tied to the entry point. What is missing is never reported as "false".
+names the handler also names a guard, "false" when it names none, and "unknown" when no registration could
+be tied to the entry point or something on it may be a guard we do not know. With several registrations,
+one open way in makes it "false". What is missing is never reported as "false".
 """
 from __future__ import annotations
 
@@ -107,14 +108,19 @@ def _flows_to_props(uid_of: dict, envelope: dict) -> list[dict]:
 # ─────────────────────────────── reading call text ───────────────────────────────
 _CLOSER = {"(": ")", "[": "]", "{": "}"}
 _REGEX_MAY_FOLLOW = "(,=:[!&|?{};+"
+_MAX_NESTING = 50       # templates inside templates, wrappers inside wrappers: repo text is untrusted
 _STRING = re.compile(r"[rRbBuUfF]{0,2}['\"`]")
+_PY_STRING = re.compile(r"[rRbBuUfF]{0,2}['\"]")
 _DOTTED = re.compile(r"[\w$]+(?:\??\.[\w$]+)*")
 _KEYWORD_ARG = re.compile(r"(\w+)\s*=(?![=>])\s*")
-_INLINE_FUNCTION = re.compile(r"(?:async\b\s*)?(?:function\b|\([^()]*\)\s*(?::[^=]*)?=>|[\w$]+\s*=>)")
+_INLINE_FUNCTION = re.compile(r"(?:async\b\s*)?(?:function\b|lambda\b|\([^()]*\)\s*(?::[^=]*)?=>|[\w$]+\s*=>)")
 
 
-def _skip_quoted(text: str, i: int) -> int:
-    """The index after the string or template literal opening at `i`; -1 when it never closes."""
+def _skip_quoted(text: str, i: int, depth: int = 0) -> int:
+    """The index after the string or template literal opening at `i`; -1 when it never closes, or nests
+    absurdly."""
+    if depth > _MAX_NESTING:
+        return -1
     quote, i = text[i], i + 1
     while i < len(text):
         c = text[i]
@@ -125,7 +131,7 @@ def _skip_quoted(text: str, i: int) -> int:
         elif c == "\n" and quote != "`":
             return -1
         elif quote == "`" and text.startswith("${", i):
-            i = _skip_group(text, i + 1, True)[0]
+            i = _skip_group(text, i + 1, True, depth + 1)[0]
             if i < 0:
                 return -1
         else:
@@ -150,7 +156,7 @@ def _skip_regex(text: str, i: int) -> int:
     return -1
 
 
-def _skip_group(text: str, i: int, js: bool) -> tuple[int, list[int]]:
+def _skip_group(text: str, i: int, js: bool, depth: int = 0) -> tuple[int, list[int]]:
     """(index after the bracket group opening at `i`, positions of the group's own commas); index -1
     when the brackets do not balance. Strings are skipped; in JS so are comments and regexes."""
     stack, commas, last = [_CLOSER[text[i]]], [], text[i]
@@ -164,7 +170,7 @@ def _skip_group(text: str, i: int, js: bool) -> tuple[int, list[int]]:
             i = end + (1 if text[i + 1] == "/" else 2)
             continue
         if c in "'\"" or (js and c == "`") or (js and c == "/" and last in _REGEX_MAY_FOLLOW):
-            i = _skip_regex(text, i) if c == "/" else _skip_quoted(text, i)
+            i = _skip_regex(text, i) if c == "/" else _skip_quoted(text, i, depth)
             if i < 0:
                 return -1, []
             last = c
@@ -196,13 +202,6 @@ def _split_group(text: str, i: int, js: bool) -> tuple[int, list[str]]:
 def _split_call(code: str, js: bool) -> tuple[str, list[str]] | None:
     """`recv.f(a, b)` -> ("recv.f", ["a", "b"]): what comes before the last call's parentheses, and its
     top-level arguments. None when the text does not end in a call, was cut off, or nests absurdly."""
-    try:
-        return _last_call(code, js)
-    except RecursionError:      # repo text is untrusted: thousands of nested template literals
-        return None
-
-
-def _last_call(code: str, js: bool) -> tuple[str, list[str]] | None:
     code = code.strip().rstrip(";")
     i, found = 0, None
     while i < len(code):
@@ -239,15 +238,49 @@ def _last_segment(expr: str) -> str:
     return expr.rsplit(".", 1)[-1]
 
 
-def _has_word(text: str, words: tuple[str, ...]) -> bool:
-    text = text.lower()
-    return any(w.lower() in text for w in words)
+def _callee(expr: str) -> str:
+    """The dotted name an expression starts with: `passport.authenticate('jwt')` -> "passport.authenticate"."""
+    m = _DOTTED.match(expr)
+    return m.group() if m else ""
+
+
+_TOKEN = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+
+
+def _names_guard(expr: str, words: tuple[str, ...]) -> bool:
+    """True when a guard word appears whole in the callee's name, whatever its case style: "loggedin" is in
+    `isLoggedIn` and "login_required" in `loginRequired`, but "auth" is not in `loadAuthor`. The word may be
+    a plural or a past form (`checkPermissions`). Arguments and strings are never read."""
+    forms = {re.sub(r"[^a-z0-9]", "", w.lower()) + end for w in words for end in ("", "s", "d", "ed")}
+    longest = max(map(len, forms), default=0)
+    tokens = [t.lower() for t in _TOKEN.findall(_callee(expr))]
+    for i in range(len(tokens)):
+        run = ""
+        for token in tokens[i:]:
+            run += token
+            if run in forms:
+                return True
+            if len(run) > longest:
+                break
+    return False
 
 
 # ─────────────────────────────── routes and guards ───────────────────────────────
 _HTTP_VERBS = frozenset({"get", "post", "put", "delete", "patch"})
 _FUNCTION_TEXT = re.compile(r"(?:async\s+)?def\s+\w+\(")
 _DECORATED = re.compile(r"(\w+) = .*\b(?:async\s+)?def \1\(", re.DOTALL)
+
+
+# Decorators and view wrappers (last name segment) known not to check who is calling. Anything else that is
+# not a guard we know may be one under another name, so it makes the registration "unknown".
+_HARMLESS_DECORATORS = frozenset({
+    "csrf_exempt", "csrf_protect", "requires_csrf_token", "ensure_csrf_cookie", "require_http_methods",
+    "require_GET", "require_POST", "require_safe", "never_cache", "cache_page", "cache_control",
+    "vary_on_headers", "vary_on_cookie", "gzip_page", "condition", "etag", "last_modified",
+    "conditional_page", "xframe_options_exempt", "xframe_options_deny", "xframe_options_sameorigin",
+    "sensitive_variables", "sensitive_post_parameters", "atomic", "non_atomic_requests",
+    "staticmethod", "classmethod", "lru_cache",
+})
 
 
 def _http_method(name: str) -> str | None:
@@ -262,22 +295,31 @@ class _Guard:
     line: int
 
 
+def combine_guarded(values) -> str:
+    """One `guarded` for several registrations of one function: an open way in decides, then doubt."""
+    values = set(values)
+    return next((v for v in ("false", "unknown", "true") if v in values), "unknown")
+
+
 @dataclass(frozen=True)
-class _Match:
-    """One route registration tied to one entry-point function."""
-    method: str
+class _Registration:
+    """One route registration: what it serves, what guards it, and the function it calls, if known."""
     file_path: str
     line: int
     column: int
     route: str | None
     http_method: str | None
     guards: tuple[_Guard, ...]
-    readable: bool = True       # False: the call text was cut off, so a guard may be hidden
+    understood: bool            # False: something on it that we cannot read may be a guard
+    handler: str | None
+
+    @property
+    def guarded(self) -> str:
+        return "true" if self.guards else "false" if self.understood else "unknown"
 
     def order(self) -> tuple:
-        """The registration an EntryPoint's route comes from sorts first."""
         return (self.http_method is None, self.route is None, self.file_path, self.line, self.column,
-                self.http_method or "", self.route or "", self.guards == (), str(self.guards))
+                self.http_method or "", self.route or "", self.guarded, self.handler or "", str(self.guards))
 
 
 @dataclass(frozen=True)
@@ -289,12 +331,43 @@ class _Decorator:
 
     @property
     def name(self) -> str:
-        m = _DOTTED.match(self.head)
-        return m.group() if m else ""
+        return _callee(self.head)
+
+
+@dataclass(frozen=True)
+class _Chain:
+    """A function's decorators, outermost first. `complete` is False when some could not be read."""
+    items: tuple[_Decorator, ...] = ()
+    complete: bool = True
+
+    def guards(self, pack: GuardPack) -> tuple[_Guard, ...]:
+        return tuple(_Guard(pack.kind, d.name, d.file_path, d.line)
+                     for d in self.items if _names_guard(d.name, pack.guard_names))
+
+    def understood(self, pack: GuardPack) -> bool:
+        """Every decorator is a known guard, a known harmless one, or another route of the same pack."""
+        return self.complete and all(
+            _names_guard(d.name, pack.guard_names) or _last_segment(d.name) in _HARMLESS_DECORATORS
+            or _last_segment(d.name) in pack.route_names for d in self.items)
+
+
+def _peel(text: str, file_path: str, line_of) -> tuple[_Chain, str]:
+    """`a(b(x))` -> (chain [a, b], "x"), for as long as each layer is a call with one argument.
+    `line_of(layer text)` gives a layer's line. The chain is incomplete past _MAX_NESTING layers."""
+    items: list[_Decorator] = []
+    while not _FUNCTION_TEXT.match(text):
+        split = _split_call(text, js=False)
+        if split is None or len(split[1]) != 1:
+            break
+        if len(items) == _MAX_NESTING:
+            return _Chain(tuple(items), False), text
+        items.append(_Decorator(split[0], file_path, line_of(text)))
+        text = split[1][0]
+    return _Chain(tuple(items)), text
 
 
 class _Routes:
-    """Ties route registrations to entry-point functions, for every active guard pack."""
+    """Reads the route registrations of every active guard pack."""
 
     def __init__(self, calls: dict[str, dict], methods: dict[str, dict], entries: set[str],
                  sites: dict[str, dict]) -> None:
@@ -303,8 +376,10 @@ class _Routes:
         for full in sorted(entries):
             self.by_name.setdefault(methods[full].get("name") or "", []).append(full)
 
-    def matches(self, packs: tuple[GuardPack, ...], annotations: dict[str, list[str]]) -> list[_Match]:
-        out: list[_Match] = []
+    def registrations(self, packs: tuple[GuardPack, ...],
+                      annotations: dict[str, list[str]]) -> list[_Registration]:
+        """Every registration tied to an entry-point function."""
+        out: list[_Registration] = []
         decorators = self._decorators() if any(p.kind == "decorator" for p in packs) else {}
         for pack in packs:
             if pack.kind == "annotation":
@@ -313,48 +388,36 @@ class _Routes:
             read = self._middleware_call if pack.kind == "middleware" else self._path_call
             for uid in sorted(self.calls):
                 if self.calls[uid].get("name") in pack.route_names:
-                    m = read(pack, self.calls[uid], self.sites.get(uid), decorators)
-                    if m is not None and m.method in self.entries:
-                        out.append(m)
+                    r = read(pack, self.calls[uid], self.sites.get(uid), decorators)
+                    if r is not None:
+                        out.append(r)
             if pack.kind == "decorator":
                 out += self._route_decorators(pack, decorators)
-        return out
+        return sorted((r for r in out if r.handler in self.entries), key=_Registration.order)
 
     def _resolve(self, expr: str, file_path: str) -> str | None:
-        """The one entry-point function a handler expression names, else None. Never a guess."""
+        """The one entry-point function a handler expression names, else None. Never a guess: only a bare
+        name may be settled by being the one in the calling file; `users.index` lives somewhere else."""
         if not _DOTTED.fullmatch(expr):
             return None
         found = self.by_name.get(_last_segment(expr), [])
-        if len(found) != 1:
+        if len(found) != 1 and "." not in expr:
             found = [f for f in found if self.methods[f].get("file_path") == file_path]
         return found[0] if len(found) == 1 else None
 
-    def _handler(self, expr: str | None, call: dict, site: dict | None) -> str | None:
-        """The handler's full name. A callback site names it exactly, unless the handler is a plain name
-        that is not the site's last function (an inline guard before a named handler)."""
-        if site is not None and (expr is None or not _DOTTED.fullmatch(expr)
-                                 or expr == site["arg_names"][-1]):
+    def _handler(self, expr: str, call: dict, site: dict | None) -> str | None:
+        """The handler's full name. The callback site names it exactly when the handler expression is the
+        site's last function; an inline middleware before some other expression is not the handler."""
+        if site is not None and (expr == site["arg_names"][-1] or _INLINE_FUNCTION.match(expr)):
             return site["method_refs"][-1]
-        return None if expr is None else self._resolve(expr, call["file_path"])
+        return self._resolve(expr, call["file_path"])
 
-    @staticmethod
-    def _match(call: dict, method: str | None, route: str | None, guards: list[_Guard],
-               readable: bool = True) -> _Match | None:
-        return None if method is None else _Match(
-            method, call["file_path"], call["line"], call["column"], route,
-            _http_method(call["name"]), tuple(dict.fromkeys(guards)), readable)
-
-    def _middleware_call(self, pack: GuardPack, call: dict, site: dict | None, _decorators) -> _Match | None:
+    def _middleware_call(self, pack: GuardPack, call: dict, site: dict | None,
+                         _decorators) -> _Registration | None:
         """`app.get("/x", isAuth, handler)`: every argument between the path and the handler runs first."""
-        def guards(names: list[str]) -> list[_Guard]:
-            return [_Guard(pack.kind, " ".join(n.split()), call["file_path"], call["line"])
-                    for n in names if _has_word(n, pack.guard_names)]
-
         split = _split_call(call["code"], js=True)
-        if split is None:
-            if site is None:
-                return None
-            return self._match(call, site["method_refs"][-1], None, guards(site["arg_names"][:-1]), False)
+        if split is None:       # cut off: the handler is not in sight
+            return None
         head, args = split
         receiver = head.rpartition(".")[0]
         path = None
@@ -364,12 +427,13 @@ class _Routes:
         elif args and (call["name"] != "use" or _is_literal(args[0])
                        or (args[0].startswith("[") and _is_literal(args[0][1:].lstrip()))):
             path = args.pop(0)
+        if path is None:        # `app.use(mw)` installs middleware; it is not a route
+            return None
         if call["name"] != "use" and not str(call.get("method_full_name")).startswith("express"):
             # `get` is also a cache's or an HTTP client's method: ask for something that is a route path.
-            text = _first_string(path or "")
-            is_route = (path or "").startswith("/") or (
-                text is not None and (text == "" or text.startswith(("/", "*", "${"))))
-            if not is_route:
+            text = _first_string(path)
+            if not (path.startswith("/") or (
+                    text is not None and (text == "" or text.startswith(("/", "*", "${"))))):
                 return None
         flat: list[str] = []
         for arg in args:
@@ -377,119 +441,104 @@ class _Routes:
         if not flat:
             return None
         expr = flat.pop()
-        method = self._handler(expr, call, site)
+        handler = self._handler(expr, call, site)
         inline = [] if site is None else [
-            n for n, full in zip(site["arg_names"], site["method_refs"]) if full != method]
+            n for n, full in zip(site["arg_names"], site["method_refs"]) if full != handler]
         # An inline function's body is not its name: the callback site names it.
         named = [a for a in flat if not _is_literal(a) and not _INLINE_FUNCTION.match(a)]
-        route = None if path is None or path.startswith("/") else _first_string(path)
-        return self._match(call, method, route, guards(named + inline))
+        guards = [_Guard(pack.kind, " ".join(n.split()), call["file_path"], call["line"])
+                  for n in named + inline if _names_guard(n, pack.guard_names)]
+        return _Registration(call["file_path"], call["line"], call["column"],
+                             None if path.startswith("/") else _first_string(path), _http_method(call["name"]),
+                             tuple(dict.fromkeys(guards)), not any(a.startswith("...") for a in flat), handler)
 
     # Joern's Python frontend writes a decorated function as `f = deco(app.route("/x")(def f(...)))`, an
     # assignment on the function's own line, with one CALL per decorator on the decorator's own line.
-    def _decorators(self) -> dict[str, list[_Decorator]]:
-        """Method full name -> its decorators, outermost first."""
+    def _decorators(self) -> dict[str, _Chain]:
+        """Method full name -> its decorators."""
         at = {(m.get("file_path"), m.get("line"), m.get("name")): full
               for full, m in sorted(self.methods.items())}
         lines: dict[tuple, list[int]] = {}
         for c in self.calls.values():
             lines.setdefault((c["file_path"], c["code"]), []).append(c["line"])
-        out: dict[str, list[_Decorator]] = {}
+        out: dict[str, _Chain] = {}
         for uid in sorted(self.calls):
             c = self.calls[uid]
             found = _DECORATED.match(c["code"]) if c["name"] == "<operator>.assignment" else None
             full = at.get((c["file_path"], c["line"], found.group(1))) if found else None
             if full is None:
                 continue
-            chain, text = [], c["code"].split(" = ", 1)[1]
-            while not _FUNCTION_TEXT.match(text):
-                split = _split_call(text, js=False)
-                if split is None or len(split[1]) != 1:
-                    chain = []
-                    break
-                line = max((n for n in lines.get((c["file_path"], text), ()) if n <= c["line"]),
-                           default=c["line"])
-                chain.append(_Decorator(split[0], c["file_path"], line))
-                text = split[1][0]
-            if chain:
-                out[full] = chain
+            path, own = c["file_path"], c["line"]
+            chain, rest = _peel(c["code"].split(" = ", 1)[1], path, lambda text: max(
+                (n for n in lines.get((path, text), ()) if n <= own), default=own))
+            out[full] = chain if _FUNCTION_TEXT.match(rest) else _Chain(chain.items, False)
         return out
 
-    @staticmethod
-    def _decorator_guards(pack: GuardPack, chain: list[_Decorator]) -> list[_Guard]:
-        return [_Guard(pack.kind, d.name, d.file_path, d.line)
-                for d in chain if _has_word(d.name, pack.guard_names)]
-
     def _path_call(self, pack: GuardPack, call: dict, site: dict | None,
-                   decorators: dict[str, list[_Decorator]]) -> _Match | None:
+                   decorators: dict[str, _Chain]) -> _Registration | None:
         """`path("x/", login_required(views.show), name="x")`: guards wrap the view here, or decorate it."""
         split = _split_call(call["code"], js=False)
-        if split is None or not split[1] or not _STRING.match(split[1][0]):
+        if split is None or not split[1] or not _PY_STRING.match(split[1][0]):
             return None
         route, *rest = split[1]
         plain = [a for a in rest if not _KEYWORD_ARG.match(a)]
         views = [a[m.end():] for a in rest if (m := _KEYWORD_ARG.match(a)) and m.group(1) == "view"]
-        expr = next(iter(plain + views), None)
-        if expr is None:
+        view = next(iter(plain + views), None)
+        if view is None:
             return None
-        wrappers: list[_Decorator] = []
-        while not _DOTTED.fullmatch(expr):
-            inner = _split_call(expr, js=False)
-            if inner is None or len(inner[1]) != 1:
-                return None
-            wrapper = _Decorator(inner[0], call["file_path"], call["line"])
-            # An unknown wrapper may be a guard under another name: make no claim.
-            if not _has_word(wrapper.name, pack.guard_names):
-                return None
-            wrappers.append(wrapper)
-            expr = inner[1][0]
-        method = self._handler(expr, call, site)
-        return self._match(call, method, _first_string(route), self._decorator_guards(
-            pack, wrappers + decorators.get(method, [])))
+        wrappers, expr = _peel(view, call["file_path"], lambda _: call["line"])
+        # Past a wrapper we do not know, the view is not claimed either.
+        handler = self._handler(expr, call, site) if wrappers.understood(pack) else None
+        chain = _Chain(wrappers.items + decorators.get(handler, _Chain()).items,
+                       wrappers.complete and handler is not None and decorators.get(handler, _Chain()).complete)
+        return _Registration(call["file_path"], call["line"], call["column"], _first_string(route),
+                             _http_method(call["name"]), chain.guards(pack), chain.understood(pack), handler)
 
-    def _route_decorators(self, pack: GuardPack, decorators: dict[str, list[_Decorator]]) -> list[_Match]:
+    def _route_decorators(self, pack: GuardPack, decorators: dict[str, _Chain]) -> list[_Registration]:
         """`@app.route("/x")` registers what is below it, so only the decorators below it guard the route."""
         out = []
-        for full in sorted(decorators.keys() & self.entries):
-            for i, d in enumerate(decorators[full]):
+        for full in sorted(decorators):
+            chain = decorators[full]
+            for i, d in enumerate(chain.items):
                 split = _split_call(d.head, js=False)
                 name = _last_segment(d.name)
-                if name in pack.route_names and split is not None and split[1] and _STRING.match(split[1][0]):
-                    out.append(_Match(full, d.file_path, d.line, 0, _first_string(split[1][0]),
-                                      _http_method(name), tuple(self._decorator_guards(
-                                          pack, decorators[full][i + 1:]))))
+                if name in pack.route_names and split is not None and split[1] and _PY_STRING.match(split[1][0]):
+                    below = _Chain(chain.items[i + 1:], chain.complete)
+                    out.append(_Registration(d.file_path, d.line, 0, _first_string(split[1][0]),
+                                             _http_method(name), below.guards(pack), below.understood(pack), full))
         return out
 
-    def _annotated(self, pack: GuardPack, annotations: dict[str, list[str]]) -> list[_Match]:
+    def _annotated(self, pack: GuardPack, annotations: dict[str, list[str]]) -> list[_Registration]:
         """Annotation names only: the envelope carries no annotation arguments, so no route."""
         out = []
-        for full in sorted(annotations.keys() & self.entries):
+        for full in sorted(annotations.keys() & self.methods.keys()):
             path, line = self.methods[full].get("file_path") or "<unknown>", self.methods[full].get("line") or 0
             guards = tuple(_Guard(pack.kind, a, path, line)
-                           for a in annotations[full] if _has_word(a, pack.guard_names))
-            out += [_Match(full, path, line, 0, None, _http_method(a.removesuffix("Mapping")), guards)
+                           for a in annotations[full] if _names_guard(a, pack.guard_names))
+            out += [_Registration(path, line, 0, None, _http_method(a.removesuffix("Mapping")), guards, True, full)
                     for a in annotations[full] if a in pack.route_names]
         return out
 
 
-def _emit_guards(out: Batch, entry_uid: dict[str, str], matches: list[_Match]) -> list[dict]:
-    """Emit Guard nodes and GUARDS edges; return the EntryPoint rows."""
-    by_entry: dict[str, list[_Match]] = {}
-    for m in sorted(matches, key=_Match.order):
-        by_entry.setdefault(m.method, []).append(m)
+def _emit_guards(out: Batch, entry_uid: dict[str, str], registrations: list[_Registration]) -> list[dict]:
+    """Emit Guard nodes and GUARDS edges; return the EntryPoint rows. An entry point's route and method are
+    those of the first registration that has its `guarded` value, so the row is true as written."""
+    by_entry: dict[str, list[_Registration]] = {}
+    for r in registrations:
+        by_entry.setdefault(r.handler, []).append(r)
     nodes: dict[str, _Guard] = {}
     links: set[tuple[str, str]] = set()
     rows = []
     for full, uid in entry_uid.items():
         found = by_entry.get(full, [])
-        for g in (g for m in found for g in m.guards):
+        for g in (g for r in found for g in r.guards):
             guard_uid = synthesize_uid(out.scan_id, "GUARD", g.file_path, g.line, 0, g.name)
             nodes.setdefault(guard_uid, g)
             links.add((guard_uid, uid))
-        guarded = ("true" if any(m.guards for m in found)
-                   else "false" if any(m.readable for m in found) else "unknown")
-        rows.append({"uid": uid, "http_method": found[0].http_method if found else None,
-                     "route": found[0].route if found else None, "guarded": guarded})
+        guarded = combine_guarded(r.guarded for r in found)
+        first = next((r for r in found if r.guarded == guarded), None)
+        rows.append({"uid": uid, "http_method": first and first.http_method,
+                     "route": first and first.route, "guarded": guarded})
     for uid in sorted(nodes):
         g = nodes[uid]
         out.emit_node("Guard", {"uid": uid, "kind": g.kind, "name": g.name,
@@ -657,8 +706,8 @@ def _emit_zoom(out: Batch, batch: Batch, by_file: dict[str, _Tally], repo_path: 
 def _method_props(methods: dict[str, dict], envelope: dict, by_method: dict[str, _Tally]) -> list[dict]:
     """End lines, and counts for the repo's own functions. A library function gets no counts: it is not
     part of the repo's totals."""
-    ends = {n["props"].get("FULL_NAME"): n["props"].get("LINE_NUMBER_END")
-            for n in envelope["nodes"] if n["label"] == "METHOD"}
+    ends = {n["props"].get("FULL_NAME"): n["props"]["LINE_NUMBER_END"] for n in envelope["nodes"]
+            if n["label"] == "METHOD" and n["props"].get("LINE_NUMBER_END") is not None}
     return [{"full_name": full, "line_end": ends.get(full),
              **({} if methods[full].get("is_external") else by_method[full].props())}
             for full in sorted(methods)]
@@ -682,9 +731,9 @@ def build_plan(batch: Batch, envelope: dict, profile: Profile, repo_path: str) -
 
     out = Batch(batch.scan_id)      # the overlay's own buffer, so its records are stamped like the graph's
     _emit_params(out, methods, envelope)
-    matches = _Routes(calls, methods, set(entry_uid), sites).matches(
+    registrations = _Routes(calls, methods, set(entry_uid), sites).registrations(
         vocab.packs, envelope.get("method_annotations", {}))
-    entry_props = _emit_guards(out, entry_uid, matches)
+    entry_props = _emit_guards(out, entry_uid, registrations)
     call_props = _call_props(calls, batch, vocab)
     flows = _batch_flows(batch)
     flow_props, flow_edges = flow_level(flows, {r["uid"]: r for r in call_props},
