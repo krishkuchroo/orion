@@ -319,6 +319,21 @@ def test_suggestions_route(env):
     assert "How does input reach pkg/a.go:9?" in s and "What calls pkg.f?" in s
 
 
+def test_suggestions_route_adds_the_overlay_questions(env, monkeypatch):
+    from orion.agent import tools as agent_tools
+    asked = []
+
+    def call(ctx, name, args):
+        asked.append((ctx.scan_id, name, args))
+        return {"path": "", "kind": "repo", "counts": {"n_unguarded": 0, "n_routes_unguarded": 8}}
+    monkeypatch.setattr(agent_tools, "call", call)
+    s = env.client.get(f"/api/runs/{env.run_id}/chat/suggestions").json()["suggestions"]
+    assert "Which routes have no guard?" in s and asked == [("d" * 40, "overview", {})]
+    monkeypatch.setattr(agent_tools, "call", lambda ctx, name, args: {"error": "this scan has no overlay"})
+    plain = env.client.get(f"/api/runs/{env.run_id}/chat/suggestions").json()["suggestions"]
+    assert plain and not any("guard" in q for q in plain)
+
+
 def test_repo_inspect_and_scan_start_and_stop_routes(env):
     info = env.client.post("/api/repo/inspect", json={"input": env.repo}).json()
     assert info["kind"] == "path" and info["frontend"] == "golang" and info["engines"]["lm"]["available"] is False

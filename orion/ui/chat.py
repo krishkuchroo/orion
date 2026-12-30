@@ -111,8 +111,24 @@ def _why(f: dict) -> str | None:
     return None
 
 
-def suggestions(findings: list[dict], finding: dict | None, has_graph: bool) -> list[str]:
-    """Starter questions built only from fields the run really has. No graph -> none (chat is off)."""
+def _overlay_questions(overview: dict | None) -> list[str]:
+    """Questions the overlay's own counts suggest: only for a count that is really above zero."""
+    counts = overview.get("counts") if isinstance(overview, dict) else None
+    if not isinstance(counts, dict):
+        return []
+
+    def n(key: str) -> int:
+        value = counts.get(key, 0)
+        return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    return [q for key, q in (("n_unguarded", "Which entry points have no guard?"),
+                             ("n_routes_unguarded", "Which routes have no guard?")) if n(key) > 0]
+
+
+def suggestions(findings: list[dict], finding: dict | None, has_graph: bool, overview: dict | None = None) -> list[str]:
+    """Starter questions built only from fields the run really has. No graph -> none (chat is off).
+    `overview` is the `overview` tool's result for the whole repo, when the scan has an overlay: its counts add
+    the guard questions, right after the first question (which stays about the pinned finding, if there is one)."""
     if not has_graph:
         return []
     out: list[str] = []
@@ -143,7 +159,8 @@ def suggestions(findings: list[dict], finding: dict | None, has_graph: bool) -> 
         out = ["Which entry points does this scan have?",
                "Which files contain the most candidate flows?",
                "What sink categories do the candidate flows fall into?"]
-    return out[:4]
+        return (_overlay_questions(overview) + out)[:4]
+    return (out[:1] + [q for q in _overlay_questions(overview) if q not in out] + out[1:])[:4]
 
 
 # ---- the turn ------------------------------------------------------------------------------------

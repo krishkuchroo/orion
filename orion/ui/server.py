@@ -423,7 +423,15 @@ def create_app(*, store, scans, db_factory, slot, static_dir: str, models_dir: s
         views = views_of(run_id, meta) or []
         pinned = next((v for v in views if v["n"] == finding), None) if finding is not None else None
         caps = capabilities(meta, summary_of(meta))
-        return {"suggestions": chat_mod.suggestions(views, pinned, caps["graph"]["ok"])}
+        # ---- chat: suggestions from the overlay ----
+        overview = None
+        if caps["graph"]["ok"]:
+            from orion.agent import tools as agent_tools
+            found = agent_tools.call(agent_tools.ToolContext(db=db(), scan_id=meta["scan_id"],
+                                                             repo_path=repo_of(meta) or ""), "overview", {})
+            overview = None if "error" in found else found      # no overlay: the questions are as before
+        # ---- end chat ----
+        return {"suggestions": chat_mod.suggestions(views, pinned, caps["graph"]["ok"], overview)}
 
     @app.get("/api/runs/{run_id}/chat")
     def chat_sessions(run_id: str):

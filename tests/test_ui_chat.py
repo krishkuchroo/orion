@@ -292,6 +292,24 @@ def test_suggestions_without_findings_or_graph():
     assert generic and all("lead" not in s for s in generic)
 
 
+def test_suggestions_use_the_overlay_counts():
+    unguarded = {"counts": {"n_unguarded": 2, "n_routes_unguarded": 0}}
+    routes = {"counts": {"n_unguarded": 0, "n_routes_unguarded": 3}}
+    assert "Which entry points have no guard?" in chat.suggestions(FINDINGS, None, True, unguarded)
+    assert "Which routes have no guard?" not in chat.suggestions(FINDINGS, None, True, unguarded)
+    got = chat.suggestions(FINDINGS, None, True, routes)
+    assert "Which routes have no guard?" in got and "Which entry points have no guard?" not in got and len(got) <= 4
+    assert chat.suggestions([], None, True, routes)[0] == "Which routes have no guard?"
+    # a pinned finding still comes first
+    pinned = chat.suggestions(FINDINGS, FINDINGS[1], True, unguarded)
+    assert pinned[0] == "Why was lead 0 rejected?" and "Which entry points have no guard?" in pinned
+    # nothing to go by: exactly what it was
+    for overview in (None, {}, {"counts": {}}, {"counts": {"n_unguarded": 0}}, {"counts": {"n_unguarded": None}}):
+        for args in ((FINDINGS, None, True), (FINDINGS, FINDINGS[0], True), ([], None, True), ([], None, False)):
+            assert chat.suggestions(*args, overview) == chat.suggestions(*args)
+    assert chat.suggestions(FINDINGS, None, False, unguarded) == []
+
+
 # ---- the model slot -----------------------------------------------------------------------------
 
 def test_model_slot_loads_once_and_unloads():
