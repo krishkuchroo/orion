@@ -6,9 +6,12 @@ A line of a file counts as shown when a tool result had it:
   - it is one of the source lines of a `read_code` or `read_function` result, as cut, or of a `search_code` text.
 
 A mention is grounded when every line it names was shown. Nothing else grounds one: not what the repo's code, strings
-and error texts say, not text outside a tool result, and not a `run_cypher` row, because a query can return any
-literal (`RETURN 'b.js' AS file, 42 AS line`). A place found by a query is grounded once a ready-made tool or the source
-has shown it too.
+and error texts say, not text outside a tool result, and not the rows of two tools:
+
+  - `run_cypher`, because a query can return any literal (`RETURN 'b.js' AS file, 42 AS line`);
+  - `findings`, because the file and line of a stored finding come from what an earlier model wrote.
+
+A place found through them is grounded once another ready-made tool or the source has shown it too.
 
 This says that the model was shown the place it points at, not that the claim is true.
 """
@@ -21,6 +24,7 @@ from collections import defaultdict
 from ..lm.format import CODE_CLOSE, CODE_OPEN
 
 _BLOCK = re.compile(re.escape(CODE_OPEN) + ".*?" + re.escape(CODE_CLOSE), re.DOTALL)
+_NOT_EVIDENCE = ("run_cypher", "findings")
 _JSON_RESULT = re.compile(r"RESULT: ([^:]+): (\{.*\})")
 _SOURCE_RESULT = re.compile(r"RESULT: \S+ (.+):(\d+)-(\d+)")
 
@@ -61,7 +65,7 @@ def _shown(seen_text: str) -> dict[str, list[tuple[int, int]]]:
 
     for line in _BLOCK.sub("", seen_text).split("\n"):
         if m := _JSON_RESULT.fullmatch(line):
-            if m[1] != "run_cypher":
+            if m[1] not in _NOT_EVIDENCE:
                 try:
                     add(json.loads(m[2]))
                 except (ValueError, RecursionError):

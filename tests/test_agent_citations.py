@@ -68,6 +68,14 @@ def test_a_query_of_the_models_own_grounds_nothing_by_itself():
     assert grounded("b.js:42", own + "\n" + shown("callers", row)) == [True]
 
 
+def test_a_stored_finding_grounds_nothing_by_itself():
+    """Its file and line come from what an earlier model wrote."""
+    row = {"rows": [{"n": 1, "decision": "CONFIRM", "file": "b.js", "line": 42}], "row_count": 1, "truncated": False}
+    stored = shown("findings", row)
+    assert grounded("b.js:42", stored) == [False]
+    assert grounded("b.js:42", stored + "\n" + rows({"file": "b.js", "line": 42})) == [True]
+
+
 def test_a_range_needs_every_line():
     seen = shown("read_code", {"file": "a.js", "start": 5, "end": 7, "lines": "x\ny\nz"}) + "\n" + rows(
         {"file": "a.js", "line": 8}, {"file": "a.js", "line": 10})
