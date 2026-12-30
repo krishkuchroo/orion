@@ -5,7 +5,8 @@
   "sources": [
     {
       "file": "ReportController.java",
-      "line": 22
+      "line": 22,
+      "first_call_line": 24
     }
   ],
   "sinks": [
@@ -19,7 +20,8 @@
     {
       "source_line": 22,
       "sink_line": 23,
-      "expect": "no_flow"
+      "expect": "no_flow",
+      "source_first_call_line": 24
     }
   ],
   "entry_points": []

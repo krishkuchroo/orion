@@ -5,7 +5,8 @@
   "sources": [
     {
       "file": "app.py",
-      "line": 15
+      "line": 15,
+      "first_call_line": 16
     }
   ],
   "sinks": [
@@ -19,7 +20,8 @@
     {
       "source_line": 15,
       "sink_line": 9,
-      "expect": "flow"
+      "expect": "flow",
+      "source_first_call_line": 16
     }
   ],
   "entry_points": []

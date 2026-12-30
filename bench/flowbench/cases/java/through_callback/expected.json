@@ -5,7 +5,8 @@
   "sources": [
     {
       "file": "SearchController.java",
-      "line": 20
+      "line": 20,
+      "first_call_line": 23
     }
   ],
   "sinks": [
@@ -19,7 +20,8 @@
     {
       "source_line": 20,
       "sink_line": 23,
-      "expect": "flow"
+      "expect": "flow",
+      "source_first_call_line": 23
     }
   ],
   "entry_points": []

@@ -5,7 +5,8 @@
   "sources": [
     {
       "file": "PingController.java",
-      "line": 13
+      "line": 13,
+      "first_call_line": 14
     }
   ],
   "sinks": [
@@ -19,7 +20,8 @@
     {
       "source_line": 13,
       "sink_line": 19,
-      "expect": "flow"
+      "expect": "flow",
+      "source_first_call_line": 14
     }
   ],
   "entry_points": []
