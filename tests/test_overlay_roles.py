@@ -131,7 +131,7 @@ def test_name_match_beats_text_match():
 
 def test_name_match_uses_the_last_segment_without_its_paren():
     hints = {"path": ("os.path.join", "open("), "log": ("log",)}
-    assert overlay.classify_sink("JOIN", "x", hints) == ("path", "name")
+    assert overlay.classify_sink("JOIN", "OS.path.join(a)", hints) == ("path", "name")
     assert overlay.classify_sink("open", "open(p)", hints) == ("path", "name")
 
 
@@ -142,6 +142,19 @@ def test_highest_severity_wins_and_a_tie_goes_to_name():
     # sql and nosql are equally severe: the name match wins although the text match is listed first.
     hints = {"sql": ("query",), "nosql": ("find",)}
     assert overlay.classify_sink("find", "find(query)", hints) == ("nosql", "name")
+
+
+def test_a_dotted_hint_needs_its_qualifier_for_a_name_match():
+    hints = {"ssrf": ("requests.get", "axios")}
+    assert overlay.classify_sink("get", "requests.get(url)", hints) == ("ssrf", "name")
+    assert overlay.classify_sink("get", "Requests.GET(url)", hints) == ("ssrf", "name")
+    assert overlay.classify_sink("get", "needle.get(url)", hints) is None
+    # The whole hint in the code is not enough: the call itself must have the hint's name.
+    assert overlay.classify_sink("send", "send(requests.get(url))", hints) == ("ssrf", "text")
+    # Without its qualifier the hint falls through to the text rule, which other hints may still meet.
+    assert overlay.classify_sink("get", "axios.create().get(url)", hints) == ("ssrf", "text")
+    assert overlay.classify_sink("get", "needle.get(url)", {"ssrf": ("requests.get",), "log": ("get",)}) == (
+        "log", "name")
 
 
 def test_a_hint_with_an_empty_last_segment_matches_no_name():

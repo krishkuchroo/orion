@@ -45,10 +45,13 @@ def _name_matches(name: str, hints: tuple[str, ...]) -> bool:
 
 def classify_sink(name: str, code: str, hints: dict[str, tuple[str, ...]]) -> tuple[str, str] | None:
     """(category, "name" | "text") for a call that looks like a sink, else None. "name" means the call
-    itself is named by a hint; "text" is pathfind's generous substring match. The most severe category
-    wins, and "name" wins a tie."""
+    itself is named by a hint; "text" is pathfind's generous substring match. A dotted hint names a call
+    only with its qualifier in the code: `needle.get(url)` is not `requests.get`. The most severe
+    category wins, and "name" wins a tie."""
+    lowered = code.lower()
+    naming = {c: tuple(h for h in hs if "." not in h or h.lower() in lowered) for c, hs in hints.items()}
     text = pathfind._classify_sink({"name": name, "code": code}, SimpleNamespace(sink_hints=hints))
-    named = max((c for c, hs in hints.items() if _name_matches(name, hs)),
+    named = max((c for c, hs in naming.items() if _name_matches(name, hs)),
                 key=pathfind._severity, default=None)
     if named is not None and (text is None or pathfind._severity(named) >= pathfind._severity(text)):
         return named, "name"
