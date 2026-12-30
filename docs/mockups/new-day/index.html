@@ -3,47 +3,79 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mockups - Orion (mockup)</title>
-<link rel="stylesheet" href="mock.css">
-<script>
-  // Mockup only: ?theme=dark or ?theme=light forces a theme; otherwise the system setting is followed.
-  var t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.theme = t;
-</script>
+<title>Three directions - Orion (mockups)</title>
+<style>
+@font-face{font-family:"Figtree";src:url("fonts/figtree-latin-wght-normal.woff2") format("woff2");font-weight:300 900}
+*{box-sizing:border-box}
+body{margin:0;padding:40px 40px 64px;font-family:"Figtree",system-ui,sans-serif;font-size:17px;line-height:1.5;background:#F4F4F2;color:#111}
+h1{margin:0;font-size:40px;line-height:1.1;font-weight:800;letter-spacing:-.025em}
+.intro{margin:12px 0 36px;max-width:76ch;font-size:19px;color:#444}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px}
+.dir h2{margin:0;font-size:26px;font-weight:800;letter-spacing:-.015em}
+.dir .one{margin:6px 0 4px;min-height:5.2em}
+.dir dl{margin:0 0 16px;font-size:16px;color:#444}
+.dir dt{float:left;clear:left;width:5.2em;font-weight:700;color:#111}
+.dir dd{margin:0 0 2px 5.2em}
+.shot{margin-top:14px}
+.shot .cap{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;font-weight:650}
+.shot .cap a{font-weight:700;color:#1D3FD0}
+.frame{position:relative;overflow:hidden;border-radius:10px;border:1px solid #C9C9C4;background:#fff;aspect-ratio:1440/980}
+.frame iframe{position:absolute;top:0;left:0;width:1440px;height:980px;border:0;transform-origin:0 0;pointer-events:none}
+.frame a{position:absolute;inset:0}
+.foot{margin-top:40px;color:#444}
+:focus-visible{outline:3px solid #1D3FD0;outline-offset:3px}
+</style>
 </head>
 <body>
-<div class="app">
-  <header class="topbar">
-    <a class="brand" href="index.html">Orion</a>
-    <div class="repo"><span class="repo-name muted">No repo open</span></div>
-    <div class="topbar-right">
-      <a class="model-badge" href="settings.html" title="qwen3.5-4b-4bit-local"><span>Local: qwen3.5-4b-4bit-local</span></a>
-      <a class="btn primary" href="connect.html">Scan a repo</a>
-    </div>
-  </header>
-  <nav class="sidebar" aria-label="Sections">
-    <div class="sidebar-inner">
-      <ul class="nav"><li><a href="findings.html">Findings</a></li><li><a href="ask.html">Ask</a></li><li><a href="graph.html">Graph</a></li><li><a href="review.html">Review</a></li><li><a href="settings.html">Settings</a></li></ul>
-      <div class="nav-sep"></div>
-      <ul class="nav"><li><a href="connect.html">All runs</a></li></ul>
-    </div>
-  </nav>
-  <main class="main">
-    <div class="page">
+<h1>Three directions for the web app</h1>
+<p class="intro">The same two screens (the findings list and one finding) drawn three ways, each with its own layout, colour and type. Same example content in all three. Pick one, or name the parts you like from each. Click a picture to open it full size.</p>
+<div class="grid">
 
-      <div class="page-head"><div><h1>New web app: mockups</h1><p class="lede">Seven screens, one frame. Static pages with example content; nothing here is wired up.</p></div></div>
-      <ul class="card rows">
-        <li><a class="row plain" href="findings.html"><span><span class="row-title">Findings (home)</span><span class="row-meta muted small">Counts by verdict and the ranked list</span></span><span class="muted">findings.html</span></a></li>
-        <li><a class="row plain" href="finding.html"><span><span class="row-title">Finding detail</span><span class="row-meta muted small">Verdict and reason, the code with the line marked, the path</span></span><span class="muted">finding.html</span></a></li>
-        <li><a class="row plain" href="ask.html"><span><span class="row-title">Ask</span><span class="row-meta muted small">Question box, answer, steps, citations</span></span><span class="muted">ask.html</span></a></li>
-        <li><a class="row plain" href="graph.html"><span><span class="row-title">Graph</span><span class="row-meta muted small">Zoom levels as cards, and a flow's path</span></span><span class="muted">graph.html</span></a></li>
-        <li><a class="row plain" href="review.html"><span><span class="row-title">Review</span><span class="row-meta muted small">A pull request review's changes</span></span><span class="muted">review.html</span></a></li>
-        <li><a class="row plain" href="connect.html"><span><span class="row-title">Connect and scan</span><span class="row-meta muted small">Pick a repo, start, follow the phases</span></span><span class="muted">connect.html</span></a></li>
-        <li><a class="row plain" href="settings.html"><span><span class="row-title">Settings</span><span class="row-meta muted small">The active model and how to change it</span></span><span class="muted">settings.html</span></a></li>
-      </ul>
+  <section class="dir">
+    <h2>A. Briefing</h2>
+    <p class="one">Opens with the answer in one sentence on a dark navy band, with one block per finding; the ranked list sits on a sheet below.</p>
+    <dl><dt>Layout</dt><dd>Top menu, no side bar. Hero band, then one wide sheet.</dd>
+        <dt>Hero</dt><dd>The risk summary; on a finding, the path as three stops.</dd>
+        <dt>Look</dt><dd>Navy and a hot orange. Figtree, very heavy and large.</dd></dl>
+    <div class="shot"><div class="cap"><span>Findings</span><a href="directions/a/findings.html">Open</a></div>
+      <div class="frame"><iframe src="directions/a/findings.html" title="Direction A, findings" tabindex="-1"></iframe><a href="directions/a/findings.html" aria-label="Open direction A, findings"></a></div></div>
+    <div class="shot"><div class="cap"><span>One finding</span><a href="directions/a/finding.html">Open</a></div>
+      <div class="frame"><iframe src="directions/a/finding.html" title="Direction A, one finding" tabindex="-1"></iframe><a href="directions/a/finding.html" aria-label="Open direction A, one finding"></a></div></div>
+  </section>
 
-    </div>
-    <p class="mock-note">Mockup. Add <code>?theme=dark</code> or <code>?theme=light</code> to the address to force a theme. <a href="index.html">All mockups</a></p>
-  </main>
+  <section class="dir">
+    <h2>B. Workbench</h2>
+    <p class="one">List and detail on one screen: findings stay in a column on the left while the path, the code and the reason fill the right. Yellow marks what matters.</p>
+    <dl><dt>Layout</dt><dd>Three panes: black menu, findings column, detail.</dd>
+        <dt>Hero</dt><dd>The flow path as a track, above the code it ends in.</dd>
+        <dt>Look</dt><dd>Black on white with highlighter yellow and red. Bricolage Grotesque headings.</dd></dl>
+    <div class="shot"><div class="cap"><span>Findings</span><a href="directions/b/findings.html">Open</a></div>
+      <div class="frame"><iframe src="directions/b/findings.html" title="Direction B, findings" tabindex="-1"></iframe><a href="directions/b/findings.html" aria-label="Open direction B, findings"></a></div></div>
+    <div class="shot"><div class="cap"><span>One finding</span><a href="directions/b/finding.html">Open</a></div>
+      <div class="frame"><iframe src="directions/b/finding.html" title="Direction B, one finding" tabindex="-1"></iframe><a href="directions/b/finding.html" aria-label="Open direction B, one finding"></a></div></div>
+  </section>
+
+  <section class="dir">
+    <h2>C. Case file</h2>
+    <p class="one">Findings sorted into two colour blocks, confirmed in red and rejected in green, with huge counts. One finding reads top to bottom like a short report.</p>
+    <dl><dt>Layout</dt><dd>Two columns by verdict; detail is one reading column with a side note.</dd>
+        <dt>Hero</dt><dd>The verdict itself, full width in colour.</dd>
+        <dt>Look</dt><dd>White with solid red and green blocks. Newsreader serif headings.</dd></dl>
+    <div class="shot"><div class="cap"><span>Findings</span><a href="directions/c/findings.html">Open</a></div>
+      <div class="frame"><iframe src="directions/c/findings.html" title="Direction C, findings" tabindex="-1"></iframe><a href="directions/c/findings.html" aria-label="Open direction C, findings"></a></div></div>
+    <div class="shot"><div class="cap"><span>One finding</span><a href="directions/c/finding.html">Open</a></div>
+      <div class="frame"><iframe src="directions/c/finding.html" title="Direction C, one finding" tabindex="-1"></iframe><a href="directions/c/finding.html" aria-label="Open direction C, one finding"></a></div></div>
+  </section>
+
 </div>
+<p class="foot">The first round (seven screens, the look that was turned down) is still here: <a href="first-round.html">first-round.html</a>.</p>
+<script>
+  function fit() {
+    document.querySelectorAll(".frame").forEach(function (f) {
+      f.querySelector("iframe").style.transform = "scale(" + f.clientWidth / 1440 + ")";
+    });
+  }
+  fit(); addEventListener("resize", fit);
+</script>
 </body>
 </html>

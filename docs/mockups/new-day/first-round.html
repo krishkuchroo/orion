@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockups - Orion (mockup)</title>
+<link rel="stylesheet" href="mock.css">
+<script>
+  // Mockup only: ?theme=dark or ?theme=light forces a theme; otherwise the system setting is followed.
+  var t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.theme = t;
+</script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <a class="brand" href="index.html">Orion</a>
+    <div class="repo"><span class="repo-name muted">No repo open</span></div>
+    <div class="topbar-right">
+      <a class="model-badge" href="settings.html" title="qwen3.5-4b-4bit-local"><span>Local: qwen3.5-4b-4bit-local</span></a>
+      <a class="btn primary" href="connect.html">Scan a repo</a>
+    </div>
+  </header>
+  <nav class="sidebar" aria-label="Sections">
+    <div class="sidebar-inner">
+      <ul class="nav"><li><a href="findings.html">Findings</a></li><li><a href="ask.html">Ask</a></li><li><a href="graph.html">Graph</a></li><li><a href="review.html">Review</a></li><li><a href="settings.html">Settings</a></li></ul>
+      <div class="nav-sep"></div>
+      <ul class="nav"><li><a href="connect.html">All runs</a></li></ul>
+    </div>
+  </nav>
+  <main class="main">
+    <div class="page">
+
+      <div class="page-head"><div><h1>New web app: mockups</h1><p class="lede">Seven screens, one frame. Static pages with example content; nothing here is wired up.</p></div></div>
+      <ul class="card rows">
+        <li><a class="row plain" href="findings.html"><span><span class="row-title">Findings (home)</span><span class="row-meta muted small">Counts by verdict and the ranked list</span></span><span class="muted">findings.html</span></a></li>
+        <li><a class="row plain" href="finding.html"><span><span class="row-title">Finding detail</span><span class="row-meta muted small">Verdict and reason, the code with the line marked, the path</span></span><span class="muted">finding.html</span></a></li>
+        <li><a class="row plain" href="ask.html"><span><span class="row-title">Ask</span><span class="row-meta muted small">Question box, answer, steps, citations</span></span><span class="muted">ask.html</span></a></li>
+        <li><a class="row plain" href="graph.html"><span><span class="row-title">Graph</span><span class="row-meta muted small">Zoom levels as cards, and a flow's path</span></span><span class="muted">graph.html</span></a></li>
+        <li><a class="row plain" href="review.html"><span><span class="row-title">Review</span><span class="row-meta muted small">A pull request review's changes</span></span><span class="muted">review.html</span></a></li>
+        <li><a class="row plain" href="connect.html"><span><span class="row-title">Connect and scan</span><span class="row-meta muted small">Pick a repo, start, follow the phases</span></span><span class="muted">connect.html</span></a></li>
+        <li><a class="row plain" href="settings.html"><span><span class="row-title">Settings</span><span class="row-meta muted small">The active model and how to change it</span></span><span class="muted">settings.html</span></a></li>
+      </ul>
+
+    </div>
+    <p class="mock-note">Mockup. Add <code>?theme=dark</code> or <code>?theme=light</code> to the address to force a theme. <a href="index.html">All mockups</a></p>
+  </main>
+</div>
+</body>
+</html>

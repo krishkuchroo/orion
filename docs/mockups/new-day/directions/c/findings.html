@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Findings - Orion (mockup, direction C)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="">
+<header class="top">
+  <a class="brand" href="findings.html">Orion</a>
+  <nav class="nav" aria-label="Sections"><a href="findings.html" aria-current="page">Findings</a><a href="#">Ask</a><a href="#">Graph</a><a href="#">Review</a><a href="#">Settings</a></nav>
+  <div class="meta"><b>apiserver</b> at b04d089, scanned 20 Sep 2026<br>Local model: qwen3.5-4b-4bit-local</div>
+  <a class="scan" href="#">Scan a repo</a>
+</header>
+<main class="board">
+  <section class="col c">
+    <div class="col-head"><span class="n">5</span><div><h2>confirmed</h2><p>Checked by a separate verifier and still standing. Most serious first.</p></div></div>
+    <ol class="cards"><li><a class="card" href="finding.html"><h3>TLS client config for the egress selector sets no minimum version</h3><p>tls.Config has Certificates, RootCAs and ServerName but no MinVersion, unlike secure_serving.go:46.</p><code>pkg/server/egressselector/egress_selector.go:300</code></a></li><li><a class="card" href="finding.html"><h3>Bearer tokens are compared without a constant-time check</h3><p>No use of crypto/subtle.ConstantTimeCompare anywhere in the repo; tokens are looked up by map key.</p><code>pkg/authentication/token/tokenfile/tokenfile.go:93</code></a></li><li><a class="card" href="finding.html"><h3>Dependency go-flowrate is pinned to a 2014 commit with no releases</h3><p>github.com/mxk/go-flowrate at v0.0.0-20140419014527; used by pkg/util/proxy/streamtranslator.go:26.</p><code>go.mod:189</code></a></li><li><a class="card" href="finding.html"><h3>Dependency goautoneg is pinned to a 2019 commit</h3><p>github.com/munnerz/goautoneg has had no tagged release; it parses the Accept header of every request.</p><code>go.mod:44</code></a></li><li><a class="card" href="finding.html"><h3>Two more dependencies are pinned to multi-year-old commits</h3><p>github.com/xiang90/probing and one other have no tagged releases.</p><code>go.mod:200</code></a></li></ol>
+  </section>
+  <section class="col r">
+    <div class="col-head"><span class="n">3</span><div><h2>rejected</h2><p>Reported, then ruled out. The reason is on each one.</p></div></div>
+    <ol class="cards"><li><a class="card" href="finding.html"><h3>Insecure serving path skips authentication</h3><p>The verifier found it is never wired into a server in this module; it is dead configuration.</p><code>pkg/server/deprecated_insecure_serving.go:88</code></a></li><li><a class="card" href="finding.html"><h3>Unsafe delete of corrupt objects bypasses admission</h3><p>Gated by a feature flag and a dedicated authorization check; the verifier could not reach it without both.</p><code>pkg/endpoints/handlers/delete.go</code></a></li><li><a class="card" href="finding.html"><h3>CEL regex patterns are compiled from user input</h3><p>The cited lines were wrong (148, 172); Go&#x27;s RE2 engine also has no catastrophic backtracking.</p><code>pkg/cel/library/regex.go:152</code></a></li></ol>
+    <p class="zero"><b>0</b> unclear and <b>0</b> where the check failed.</p>
+  </section>
+</main>
+<p class="mocknote">Mockup, direction C. Example content from a recorded scan; nothing here is wired up. <a href="../../index.html">Compare the three directions</a></p>
+</body>
+</html>
