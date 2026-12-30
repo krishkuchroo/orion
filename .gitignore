@@ -45,3 +45,8 @@ train/data/mlx/
 train/data/sft-bench/
 train/runs/
 models/
+
+# New web app (ui/): installed packages and test output; the built bundle in orion/ui/static IS committed
+ui/node_modules/
+ui/test-results/
+ui/playwright-report/

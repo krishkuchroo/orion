@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finding - Orion (mockup)</title>
+<link rel="stylesheet" href="mock.css">
+<script>
+  // Mockup only: ?theme=dark or ?theme=light forces a theme; otherwise the system setting is followed.
+  var t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.theme = t;
+</script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <a class="brand" href="index.html">Orion</a>
+    <div class="repo"><span class="repo-name">apiserver</span><span class="repo-meta">@ b04d089 &middot; Go &middot; scanned 20 Sep 2026</span></div>
+    <div class="topbar-right">
+      <a class="model-badge" href="settings.html" title="qwen3.5-4b-4bit-local"><span>Local: qwen3.5-4b-4bit-local</span></a>
+      <a class="btn primary" href="connect.html">Scan a repo</a>
+    </div>
+  </header>
+  <nav class="sidebar" aria-label="Sections">
+    <div class="sidebar-inner">
+      <ul class="nav"><li><a href="findings.html" aria-current="page">Findings</a></li><li><a href="ask.html">Ask</a></li><li><a href="graph.html">Graph</a></li><li><a href="review.html">Review</a></li><li><a href="settings.html">Settings</a></li></ul>
+      <div class="nav-sep"></div>
+      <ul class="nav"><li><a href="connect.html">All runs</a></li></ul>
+    </div>
+  </nav>
+  <main class="main">
+    <div class="page">
+
+      <a class="back" href="findings.html">&larr; All findings</a>
+      <div class="finding-head">
+        <h1>TLS client config for the egress selector sets no minimum version</h1>
+        <a class="btn primary" href="ask.html">Ask about this</a>
+      </div>
+      <div class="finding-meta">
+        <span class="verdict CONFIRM">Confirmed</span>
+        <span class="chip">pkg/server/egressselector/egress_selector.go:300</span>
+        <span class="muted">Finding 1 of 8 &middot; confidence: low &middot; CWE not recorded</span>
+      </div>
+      <div class="two-col">
+        <div>
+          <section class="card pad">
+            <h2>Why it was confirmed</h2>
+            <p class="prose" style="margin-top:8px">egress_selector.go:300 builds a tls.Config with only Certificates, RootCAs and ServerName and no MinVersion field. By contrast secure_serving.go:46 sets MinVersion: tls.VersionTLS12 with a comment about POODLE, BEAST and RC4. go.mod asks for Go 1.27, where the default floor is already TLS 1.2, so this is a hardening gap and not an active exploit.</p>
+            <p style="margin-top:12px"><a href="#">Show the full reasoning and evidence</a></p>
+          </section>
+          <section class="section">
+            <h2>Path</h2>
+            <ol class="card steps">
+              <li><span class="step-no">1</span><div><div class="step-top"><span class="role source">Source</span><span class="chip">pkg/server/egressselector/egress_selector.go:262</span></div><code class="step-code">func (u *udsGRPCConnector) getTLSConfig(t *apiserver.TLSConfig)</code></div></li>
+              <li><span class="step-no">2</span><div><div class="step-top"><span class="role">Step</span><span class="chip">pkg/server/egressselector/egress_selector.go:281</span></div><code class="step-code">clientCerts, err := tls.LoadX509KeyPair(clientCert, clientKey)</code></div></li>
+              <li><span class="step-no">3</span><div><div class="step-top"><span class="role sink">Sink</span><span class="chip">pkg/server/egressselector/egress_selector.go:300</span></div><code class="step-code">return &amp;tls.Config{Certificates: ..., RootCAs: certPool, ServerName: t.TLSServerName}</code></div></li>
+            </ol>
+            <p class="help">When a finding has no recorded path, this section says so and lists the places the finding mentions instead.</p>
+          </section>
+        </div>
+        <section class="card code" aria-label="Code">
+          <div class="code-head"><span class="chip">pkg/server/egressselector/egress_selector.go</span><span class="muted small">lines 292 to 305 of 415</span></div>
+          <div class="code-body"><div class="code-line"><span class="no">292</span><span class="src">		ok := certPool.AppendCertsFromPEM(certBytes)</span></div><div class="code-line"><span class="no">293</span><span class="src">		if !ok {</span></div><div class="code-line"><span class="no">294</span><span class="src">			return nil, fmt.Errorf("failed to append CA cert to the cert pool")</span></div><div class="code-line"><span class="no">295</span><span class="src">		}</span></div><div class="code-line"><span class="no">296</span><span class="src">	} else {</span></div><div class="code-line"><span class="no">297</span><span class="src">		// Use host's root CA set instead of providing our own</span></div><div class="code-line"><span class="no">298</span><span class="src">		certPool = nil</span></div><div class="code-line"><span class="no">299</span><span class="src">	}</span></div><div class="code-line marked"><span class="no">300</span><span class="src">	return &amp;tls.Config{</span></div><div class="code-line"><span class="no">301</span><span class="src">		Certificates: []tls.Certificate{clientCerts},</span></div><div class="code-line"><span class="no">302</span><span class="src">		RootCAs:      certPool,</span></div><div class="code-line"><span class="no">303</span><span class="src">		ServerName:   t.TLSServerName,</span></div><div class="code-line"><span class="no">304</span><span class="src">	}, nil</span></div><div class="code-line"><span class="no">305</span><span class="src">}</span></div></div>
+        </section>
+      </div>
+
+    </div>
+    <p class="mock-note">Mockup. Add <code>?theme=dark</code> or <code>?theme=light</code> to the address to force a theme. <a href="index.html">All mockups</a></p>
+  </main>
+</div>
+</body>
+</html>

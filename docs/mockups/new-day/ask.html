@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask - Orion (mockup)</title>
+<link rel="stylesheet" href="mock.css">
+<script>
+  // Mockup only: ?theme=dark or ?theme=light forces a theme; otherwise the system setting is followed.
+  var t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.theme = t;
+</script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <a class="brand" href="index.html">Orion</a>
+    <div class="repo"><span class="repo-name">apiserver</span><span class="repo-meta">@ b04d089 &middot; Go &middot; scanned 20 Sep 2026</span></div>
+    <div class="topbar-right">
+      <a class="model-badge" href="settings.html" title="qwen3.5-4b-4bit-local"><span>Local: qwen3.5-4b-4bit-local</span></a>
+      <a class="btn primary" href="connect.html">Scan a repo</a>
+    </div>
+  </header>
+  <nav class="sidebar" aria-label="Sections">
+    <div class="sidebar-inner">
+      <ul class="nav"><li><a href="findings.html">Findings</a></li><li><a href="ask.html" aria-current="page">Ask</a></li><li><a href="graph.html">Graph</a></li><li><a href="review.html">Review</a></li><li><a href="settings.html">Settings</a></li></ul>
+      <div class="nav-sep"></div>
+      <ul class="nav"><li><a href="connect.html">All runs</a></li></ul>
+    </div>
+  </nav>
+  <main class="main">
+    <div class="page">
+
+      <div class="page-head">
+        <div><h1>Ask</h1><p class="lede">Ask about this repo in plain words. Answers come from the graph and the code, with the places they rely on.</p></div>
+        <a class="btn" href="#">New conversation</a>
+      </div>
+      <div class="ask">
+        <div class="turn">
+          <p class="turn-q">Which routes can be reached without logging in?</p>
+          <div class="card answer">
+            <ol class="answer-steps">
+              <li class="step-line"><details><summary><span class="what">Listed entry points with no guard</span><span class="took">8 rows &middot; 0.4 s</span></summary><div class="step-detail"><pre>entry_points(guarded="false", kind="route")</pre></div></details></li>
+              <li class="step-line"><details><summary><span class="what">Read the handler of GET /healthz</span><span class="took">lines 91 to 118 &middot; 0.1 s</span></summary><div class="step-detail"><pre>read_function(function="handleRootHealth")</pre></div></details></li>
+              <li class="step-line"><details><summary><span class="what">Looked for the callers of WithAuthentication</span><span class="took">3 rows &middot; 0.3 s</span></summary><div class="step-detail"><pre>callers(function="WithAuthentication")</pre></div></details></li>
+            </ol>
+            <div class="answer-text">Eight routes have no guard in front of them. Most are health and metrics endpoints: /healthz, /livez and /readyz are registered in healthz.go and are installed before the authentication filter. The one worth a look is the deprecated insecure handler chain, which builds its own chain without WithAuthentication.
+
+Guards are unknown for one more route; that is not the same as unguarded.</div>
+            <div class="answer-foot">
+              <span class="muted small">Based on</span>
+              <a class="chip" href="finding.html">pkg/server/healthz/healthz.go:91</a>
+              <a class="chip" href="finding.html">pkg/server/config.go:1024</a>
+              <span class="chip unverified" title="No lookup in this conversation showed this place">pkg/server/handler.go:77 <em>not verified</em></span>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="card ask-box">
+            <label class="visually-hidden" for="q">Your question</label>
+            <textarea id="q" placeholder="Ask about apiserver, for example: where does request data reach exec?"></textarea>
+            <div class="ask-actions"><span class="muted small">Local model. Nothing leaves this machine.</span><button class="btn primary">Ask</button></div>
+          </div>
+          <div class="suggestions" style="margin-top:16px">
+            <button class="suggestion">Which sinks can request data reach?</button>
+            <button class="suggestion">What guards the delete handlers?</button>
+            <button class="suggestion">Why was finding 8 rejected?</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+    <p class="mock-note">Mockup. Add <code>?theme=dark</code> or <code>?theme=light</code> to the address to force a theme. <a href="index.html">All mockups</a></p>
+  </main>
+</div>
+</body>
+</html>

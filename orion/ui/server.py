@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -19,6 +20,8 @@ from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from orion import config
+from orion.agent import tools as agent_tools
+from orion.lm.slice import _lit
 
 from . import chat as chat_mod
 from . import code as code_mod
@@ -29,6 +32,8 @@ from . import runs as runs_mod
 from .scanproc import ENGINES, ScanBusy
 
 SPEEDS = {"1": 1.0, "4": 4.0, "16": 16.0, "max": None}
+REVIEW_ID = re.compile(r"^(?!\.+$)[A-Za-z0-9T._-]{1,64}$")
+_DB_FAILURE = re.compile(r" failed: (ServiceUnavailable|SessionExpired|ConnectionError|OSError|DriverError)\b")
 _END = object()
 
 
@@ -112,7 +117,8 @@ async def chat_stream(slot, turn):
         stop.set()
 
 
-def create_app(*, store, scans, db_factory, slot, static_dir: str, models_dir: str, repos_dir: str) -> FastAPI:
+def create_app(*, store, scans, db_factory, slot, static_dir: str, models_dir: str, repos_dir: str,
+               reviews_dir: str = os.path.join(".orion", "reviews")) -> FastAPI:
     app = FastAPI(title="Orion", docs_url=None, redoc_url=None, openapi_url=None)
     state = {"db": None, "files": {}, "summary": {}}
     lock = threading.Lock()
@@ -472,6 +478,123 @@ def create_app(*, store, scans, db_factory, slot, static_dir: str, models_dir: s
 
         return EventSourceResponse(chat_stream(slot, turn))
 
+    # ---- new day: zoom levels, one flow, PR reviews (read-only) ----------------------------------
+    def tool(run_id: str, name: str, args: dict) -> tuple[dict, object, str]:
+        """One agent tool against this run's scan: (its result, the graph, the scan id). Neo4j down is a 503
+        with the reason; a refused argument is a 400; any other {"error"} (no overlay, no such path or flow)
+        is a 409 carrying the tool's own text."""
+        meta = meta_of(run_id)
+        if not meta.get("scan_id"):
+            raise HTTPException(409, "This run recorded no scan id, so it has no graph to read.")
+
+        def down(reason: str):
+            with lock:
+                state["db"] = None     # rebuilt on the next request
+            return HTTPException(503, f"graph unavailable: {reason}")
+        try:
+            graph = db()
+            graph.ping()
+        except Exception as exc:  # noqa: BLE001
+            raise down(str(exc)) from exc
+        out = agent_tools.call(agent_tools.ToolContext(graph, meta["scan_id"], repo_of(meta) or ""), name, args)
+        if "error" in out:
+            text = str(out["error"])
+            if "arguments" in out:
+                raise HTTPException(400, text)
+            if _DB_FAILURE.search(text):
+                raise down(text)
+            raise HTTPException(409, text)
+        return out, graph, meta["scan_id"]
+
+    def child_counts(graph, scan_id: str, children: list[dict]) -> None:
+        """Give each child of an overview its own rolled-up counts, read in one query per kind. A child the
+        graph reports nothing for gets `counts: None`, so the screen can say "not recorded"."""
+        found: dict[tuple[str, str], dict] = {}
+        for kind, label, prop in (("folder", "Folder", "path"), ("file", "CpgFile", "file_path")):
+            paths = [c["path"] for c in children if c.get("kind") == kind and isinstance(c.get("path"), str)]
+            if not paths:
+                continue
+            out = graph.run_cypher(
+                scan_id, f"MATCH (c:{label} {{scan_id:$scan_id}}) WHERE c.{prop} IN [{', '.join(map(_lit, paths))}] "
+                         f"RETURN c.{prop} AS path, [k IN keys(c) WHERE k STARTS WITH 'n_' | [k, c[k]]] AS counts",
+                limit=len(paths))
+            if "error" in out:
+                raise RuntimeError(out["error"])
+            for row in out.get("rows") or []:
+                if row.get("counts"):
+                    found[(kind, row["path"])] = {k: v for k, v in row["counts"]}
+        for c in children:
+            c["counts"] = found.get((c.get("kind"), c.get("path")))
+
+    @app.get("/api/runs/{run_id}/overview")
+    def get_overview(run_id: str, path: str = ""):
+        out, graph, scan_id = tool(run_id, "overview", {"path": path})
+        if isinstance(out.get("children"), list):
+            try:
+                child_counts(graph, scan_id, out["children"])
+            except Exception:  # noqa: BLE001 -- the counts on the cards are extra; the overview still shows
+                for c in out["children"]:
+                    c["counts"] = None
+        return out
+
+    @app.get("/api/runs/{run_id}/flows/{flow_id}")
+    def get_flow(run_id: str, flow_id: str):
+        return tool(run_id, "flow", {"flow_id": flow_id})[0]
+
+    def review_roots() -> list[str]:
+        """Where reviews are looked for: the server's own folder, then `.orion/reviews` inside every repo a run
+        was made on (`orion review` writes there by default)."""
+        roots = [os.path.realpath(reviews_dir)]
+        try:
+            repos = [r.get("repo") for r in store.list()]
+        except Exception:  # noqa: BLE001 - a broken run store must not hide the reviews that can be read
+            repos = []
+        for repo in repos:
+            root = os.path.realpath(os.path.join(repo, ".orion", "reviews")) if repo else None
+            if root and root not in roots:
+                roots.append(root)
+        return roots
+
+    def read_review(review_id: str) -> dict | None:
+        """The stored review, or None when it is missing, unreadable, or not really inside a reviews folder."""
+        for root in review_roots():
+            path = os.path.realpath(os.path.join(root, review_id, "review.json"))
+            if not path.startswith(root + os.sep) or not os.path.isfile(path):
+                continue
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError, RecursionError):
+                continue
+            if isinstance(data, dict):
+                return data
+        return None
+
+    @app.get("/api/reviews")
+    def list_reviews():
+        names: list[str] = []
+        for root in review_roots():
+            try:
+                names += [n for n in os.listdir(root) if n not in names]
+            except OSError:
+                pass
+        rows = []
+        for name in names:
+            data = read_review(name) if REVIEW_ID.match(name) else None
+            if data is not None:
+                rows.append({"id": name, **{k: data.get(k) for k in ("repo", "base", "head", "created", "counts")}})
+        rows.sort(key=lambda r: (str(r["created"] or ""), r["id"]), reverse=True)
+        return {"reviews": rows}
+
+    @app.get("/api/reviews/{review_id}")
+    def get_review(review_id: str):
+        if not REVIEW_ID.match(review_id):
+            raise HTTPException(400, "invalid review id")
+        data = read_review(review_id)
+        if data is None:
+            raise HTTPException(404, "review not found")
+        return data
+
     # ---- frontend -------------------------------------------------------------------------------
     @app.get("/api/{rest:path}")
     def api_not_found(rest: str):
@@ -535,7 +658,8 @@ def main(args) -> int:
     store = runs_mod.RunStore([runs_root], examples)
     app = create_app(store=store, scans=scans, db_factory=GraphDB, slot=slot,
                      static_dir=os.path.join(here, "static"), models_dir=models,
-                     repos_dir=os.path.abspath(os.path.join(".orion", "repos")))
+                     repos_dir=os.path.abspath(os.path.join(".orion", "repos")),
+                     reviews_dir=os.path.abspath(os.path.join(".orion", "reviews")))
 
     url = f"http://{args.host}:{args.port}"
     print(f"Orion UI: {url}")

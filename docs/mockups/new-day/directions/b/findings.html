@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Findings - Orion (mockup, direction B)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="bench">
+  <aside class="rail">
+    <a class="brand" href="findings.html">Orion</a>
+    <nav aria-label="Sections"><a href="findings.html" aria-current="page">Findings</a><a href="#">Ask</a><a href="#">Graph</a><a href="#">Review</a><a href="#">Settings</a></nav>
+    <div class="foot">
+      <div><b>apiserver</b>at b04d089, Go<br>scanned 20 Sep 2026</div>
+      <div><b>Local model</b>qwen3.5-4b-4bit-local</div>
+      <a class="scan" href="#">Scan a repo</a>
+    </div>
+  </aside>
+  <section class="list" aria-label="Findings">
+    <div class="list-head">
+      <h1>8 findings</h1>
+      <p>Most serious first. Each was checked by a separate verifier.</p>
+      <div class="tabs"><a href="#" aria-current="true">All 8</a><a href="#">Confirmed 5</a><a href="#">Rejected 3</a><a href="#">Unclear 0</a></div>
+    </div>
+    <ol class="items"><li><a class="item CONFIRM" href="finding.html"><span class="bar"></span>
+      <h3>TLS client config for the egress selector sets no minimum version</h3><code class="loc">pkg/server/egressselector/egress_selector.go:300</code><span class="v">Confirmed</span></a></li><li><a class="item CONFIRM" href="finding.html"><span class="bar"></span>
+      <h3>Bearer tokens are compared without a constant-time check</h3><code class="loc">pkg/authentication/token/tokenfile/tokenfile.go:93</code><span class="v">Confirmed</span></a></li><li><a class="item CONFIRM" href="finding.html"><span class="bar"></span>
+      <h3>Dependency go-flowrate is pinned to a 2014 commit with no releases</h3><code class="loc">go.mod:189</code><span class="v">Confirmed</span></a></li><li><a class="item CONFIRM" href="finding.html"><span class="bar"></span>
+      <h3>Dependency goautoneg is pinned to a 2019 commit</h3><code class="loc">go.mod:44</code><span class="v">Confirmed</span></a></li><li><a class="item CONFIRM" href="finding.html"><span class="bar"></span>
+      <h3>Two more dependencies are pinned to multi-year-old commits</h3><code class="loc">go.mod:200</code><span class="v">Confirmed</span></a></li><li><a class="item REJECT" href="finding.html"><span class="bar"></span>
+      <h3>Insecure serving path skips authentication</h3><code class="loc">pkg/server/deprecated_insecure_serving.go:88</code><span class="v">Rejected</span></a></li><li><a class="item REJECT" href="finding.html"><span class="bar"></span>
+      <h3>Unsafe delete of corrupt objects bypasses admission</h3><code class="loc">pkg/endpoints/handlers/delete.go</code><span class="v">Rejected</span></a></li><li><a class="item REJECT" href="finding.html"><span class="bar"></span>
+      <h3>CEL regex patterns are compiled from user input</h3><code class="loc">pkg/cel/library/regex.go:152</code><span class="v">Rejected</span></a></li></ol>
+  </section>
+  <main class="pane"><div class="pane-in"><div class="ov">
+      <div class="crumb"><span>apiserver at b04d089</span><a class="btn" href="#">Ask about this repo</a></div>
+      <h1>5 confirmed, 3 ruled out.</h1>
+      <p class="lede">Pick a finding on the left to see the path the data takes, the code with the line marked, and the verifier's reason.</p>
+      <div class="bars" aria-label="Findings by verdict">
+        <div class="barrow"><span>Confirmed</span><div class="t"><div class="f c" style="width:62.5%">5</div></div></div><div class="barrow"><span>Rejected</span><div class="t"><div class="f r" style="width:37.5%">3</div></div></div><div class="barrow"><span>Unclear</span><div class="t"><div class="f z" style="width:44px">0</div></div></div><div class="barrow"><span>Check failed</span><div class="t"><div class="f z" style="width:44px">0</div></div></div>
+      </div>
+      <a class="first" href="finding.html"><small>Start with the most serious</small>
+        <strong>TLS client config for the egress selector sets no minimum version</strong><code>pkg/server/egressselector/egress_selector.go:300</code></a>
+    </div>
+    <p class="mocknote">Mockup, direction B. Example content from a recorded scan; nothing here is wired up. <a href="../../index.html">Compare the three directions</a></p>
+  </div></main>
+</div>
+</body>
+</html>

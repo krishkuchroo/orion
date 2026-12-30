@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings - Orion (mockup)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <a class="brand" href="findings.html"><span class="mark">O</span>Orion</a>
+    <a class="repo" href="connect.html"><b>apiserver<svg class="ic " width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 6 4.5 4.5L12.5 6"/></svg></b><span>b04d089, Go</span></a>
+    <nav class="nav" aria-label="Sections"><a href="findings.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.1M2.5 8h.1M2.5 12h.1"/></svg>Findings<span class="n">8</span></a><a href="ask.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5V3.5Z"/></svg>Ask<span class="n"></span></a><a href="graph.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3.5" cy="8" r="1.7"/><circle cx="12.5" cy="3.8" r="1.7"/><circle cx="12.5" cy="12.2" r="1.7"/><path d="m5 7.3 6-2.8M5 8.7l6 2.8"/></svg>Graph<span class="n"></span></a><a href="review.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4" cy="3.8" r="1.6"/><circle cx="4" cy="12.2" r="1.6"/><circle cx="12" cy="12.2" r="1.6"/><path d="M4 5.4v5.2M12 10.6V7.5c0-1.6-1-2.6-2.6-2.6H8"/></svg>Review<span class="n"></span></a><a href="settings.html" aria-current="page"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.1"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2"/></svg>Settings<span class="n"></span></a><hr><a href="connect.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.500V8l2.400 1.600"/></svg>All runs</a></nav>
+    <div class="bot">
+      <a class="modelc" href="settings.html"><small><i class="dot"></i>Local model</small><b>qwen3.5-4b-4bit-local</b></a>
+      <a class="btn" href="connect.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>Scan a repo</a>
+    </div>
+  </aside>
+  <div class="col">
+    <main class="main"><div class="ph"><div><h1>Settings</h1><p>Which model answers questions, and what Orion needs to run.</p></div></div>
+    <div class="stack">
+      <section class="card pad"><h2>Model</h2>
+        <dl class="kvt">
+          <div><dt>Active model</dt><dd class="mono">qwen3.5-4b-4bit-local</dd></div>
+          <div><dt>Where it runs</dt><dd><span class="tag o">Local</span><small>On this machine. Code from the repo is not sent anywhere.</small></dd></div>
+          <div><dt>Path</dt><dd class="mono">~/.cache/orion/models/qwen3.5-4b-4bit-local</dd></div>
+          <div><dt>State</dt><dd>Not loaded<small>It loads on the first question.</small></dd></div>
+        </dl>
+      </section>
+      <section class="card pad"><h2>Change the model</h2>
+        <p style="margin-top:6px;color:var(--muted)">Orion reads the model from the environment or from <code>~/.config/orion/orion.toml</code> when it starts. Set these and restart <code>orion ui</code>.</p>
+        <dl class="kvt">
+          <div><dt><code>ORION_LLM_PATH</code></dt><dd>Folder of a local model.</dd></div>
+          <div><dt><code>ORION_LLM_BASE_URL</code></dt><dd>Address of an OpenAI-compatible server.<small>Code from the repo is then sent to it.</small></dd></div>
+          <div><dt><code>ORION_LLM_MODEL</code></dt><dd>Model name on that server.</dd></div>
+          <div><dt><code>ORION_LLM_API_KEY</code></dt><dd>Read from the environment only.<small>Orion never shows or stores it, and there is no field for it here.</small></dd></div>
+        </dl>
+      </section>
+      <section class="card pad"><h2>What Orion needs</h2>
+        <ul class="need" style="margin-top:8px">
+          <li><i class="dot off"></i><span><b>Graph database (Neo4j)</b><small>bolt://localhost:7688: not reachable. Start it with <code>docker start orion-neo4j</code></small></span><span class="tag c">Not running</span></li>
+          <li><i class="dot"></i><span><b>Joern</b><small>~/joern/joern-cli/joern-parse</small></span><span class="tag o">Found</span></li>
+          <li><i class="dot"></i><span><b>Claude CLI</b><small>~/.local/bin/claude</small></span><span class="tag o">Found</span></li>
+        </ul>
+      </section>
+    </div>
+      <p class="mocknote">Mockup. Example content; nothing here is wired up. <a href="../index.html">All seven screens</a></p>
+    </main>
+    <div class="dock" role="region" aria-label="Ask"><div class="dock-in">
+      <div class="dock-row"><span class="ctx"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5V3.5Z"/></svg>apiserver</span><span class="field">Ask about this repo in plain words</span>
+        <span class="hint"><span class="dot" style="display:inline-block;margin-right:8px"></span>Local model, nothing leaves this machine</span>
+        <a class="btn pri" href="ask.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M3.500 7.500 8 3l4.500 4.500"/></svg>Ask</a></div>
+      <div class="sugg"><a href="ask.html">Which sinks can request data reach?</a><a href="ask.html">What guards the delete handlers?</a><a href="ask.html">Why was finding 8 rejected?</a></div>
+    </div></div>
+  </div>
+</div>
+</body>
+</html>

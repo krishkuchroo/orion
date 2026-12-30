@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Findings - Orion (mockup, direction D)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hd"><div class="hd-in">
+  <div class="hd-top">
+    <a class="logo" href="findings.html" aria-label="Orion">O</a>
+    <div class="crumbs"><span>Orion</span><span>/</span><b>apiserver</b></div>
+    <span class="sp"></span>
+    <a class="modelchip" href="#"><i class="dot"></i>Local model: qwen3.5-4b-4bit-local</a>
+    <a class="btn" href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>Scan a repo</a>
+  </div>
+  <nav class="tabs" aria-label="Sections"><a href="findings.html" aria-current="page"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.1M2.5 8h.1M2.5 12h.1"/></svg>Findings<span class="cnt">8</span></a><a href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5V3.5Z"/></svg>Ask</a><a href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3.5" cy="8" r="1.7"/><circle cx="12.5" cy="3.8" r="1.7"/><circle cx="12.5" cy="12.2" r="1.7"/><path d="m5 7.3 6-2.8M5 8.7l6 2.8"/></svg>Graph</a><a href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4" cy="3.8" r="1.6"/><circle cx="4" cy="12.2" r="1.6"/><circle cx="12" cy="12.2" r="1.6"/><path d="M4 5.4v5.2M12 10.6V7.5c0-1.6-1-2.6-2.6-2.6H8"/></svg>Review</a><a href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.1"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2"/></svg>Settings</a></nav>
+</div></header>
+<main class="wrap">
+  <div class="ph">
+    <div><h1>Findings</h1><p>Scan of <code>b04d089</code> on 20 Sep 2026. A separate verifier checked every finding.</p></div>
+    <span class="sp"></span>
+    <div class="stats" aria-label="Findings by verdict">
+      <div class="stat c"><span><svg class="ic " width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4.1c0 3.2 2.2 5.7 5.5 6.8 3.3-1.1 5.5-3.6 5.5-6.8V3.6L8 1.5Z"/><path d="M8 5.2v3.3M8 10.6v.1"/></svg>Confirmed</span><b>5</b></div>
+      <div class="stat"><span>Rejected</span><b>3</b></div>
+      <div class="stat z"><span>Unclear</span><b>0</b></div>
+      <div class="stat z"><span>Check failed</span><b>0</b></div>
+    </div>
+  </div>
+  <div class="prop" aria-hidden="true"><i class="c"></i><i class="r"></i></div>
+  <section class="table">
+    <div class="tbar">
+      <div class="seg"><a href="#" aria-current="true">All <span class="cnt">8</span></a><a href="#">Confirmed <span class="cnt">5</span></a><a href="#">Rejected <span class="cnt">3</span></a><a href="#">Unclear <span class="cnt">0</span></a></div>
+      <span class="sp"></span>
+      <label class="find"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.3"/><path d="m10.3 10.3 3.2 3.2"/></svg><span>Search findings</span></label>
+      <a class="btn" href="#">Most serious first<svg class="ic " width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 6 4.5 4.5L12.5 6"/></svg></a>
+    </div>
+    <div class="grp"><span class="st c"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4.1c0 3.2 2.2 5.7 5.5 6.8 3.3-1.1 5.5-3.6 5.5-6.8V3.6L8 1.5Z"/><path d="M8 5.2v3.3M8 10.6v.1"/></svg></span>Confirmed <span class="cnt">5</span></div>
+    <ol class="rows"><li><a class="row" href="finding.html">
+  <span class="st c"><svg class="ic " width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4.1c0 3.2 2.2 5.7 5.5 6.8 3.3-1.1 5.5-3.6 5.5-6.8V3.6L8 1.5Z"/><path d="M8 5.2v3.3M8 10.6v.1"/></svg></span>
+  <h3>TLS client config for the egress selector sets no minimum version</h3>
+  <span class="sub">#1 confirmed by the verifier, in <code><span class="dir">pkg/server/egressselector/</span><span class="fn">egress_selector.go:300</span></code></span>
+  <span class="side"><span class="pill n"><svg class="ic " width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="13" cy="12" r="1.5"/><path d="M4.5 4H9c1.4 0 2 .8 2 2v2c0 1.200.6 2 2 2"/></svg>3 steps</span><span class="pill c">Confirmed</span></span>
+  <span class="go"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></span>
+</a></li><li><a class="row" href="finding.html">
+  <span class="st c"><svg class="ic " width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4.1c0 3.2 2.2 5.7 5.5 6.8 3.3-1.1 5.5-3.6 5.5-6.8V3.6L8 1.5Z"/><path d="M8 5.2v3.3M8 10.6v.1"/></svg></span>
+  <h3>Bearer tokens are compared without a constant-time check</h3>
+  <span class="sub">#2 confirmed by the verifier, in <code><span class="dir">pkg/authentication/token/tokenfile/</span><span class="fn">tokenfile.go:93</span></code></span>
+  <span class="side"><span class="pill c">Confirmed</span></span>
+  <span class="go"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></span>
+</a></li><li><a class="row" href="finding.html">
+  <span class="st c"><svg class="ic " width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4.1c0 3.2 2.2 5.7 5.5 6.8 3.3-1.1 5.5-3.6 5.5-6.8V3.6L8 1.5Z"/><path d="M8 5.2v3.3M8 10.6v.1"/></svg></span>
+  <h3>Dependency go-flowrate is pinned to a 2014 commit with no releases</h3>
+  <span class="sub">#3 confirmed by the verifier, in <code><span class="dir"></span><span class="fn">go.mod:189</span></code></span>
+  <span class="side"><span class="pill c">Confirmed</span></span>
+  <span class="go"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></span>
+</a></li><li><a class="row" href="finding.html">
+  <span class="st c"><svg class="ic " width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4.1c0 3.2 2.2 5.7 5.5 6.8 3.3-1.1 5.5-3.6 5.5-6.8V3.6L8 1.5Z"/><path d="M8 5.2v3.3M8 10.6v.1"/></svg></span>
+  <h3>Dependency goautoneg is pinned to a 2019 commit</h3>
+  <span class="sub">#4 confirmed by the verifier, in <code><span class="dir"></span><span class="fn">go.mod:44</span></code></span>
+  <span class="side"><span class="pill c">Confirmed</span></span>
+  <span class="go"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></span>
+</a></li><li><a class="row" href="finding.html">
+  <span class="st c"><svg class="ic " width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4.1c0 3.2 2.2 5.7 5.5 6.8 3.3-1.1 5.5-3.6 5.5-6.8V3.6L8 1.5Z"/><path d="M8 5.2v3.3M8 10.6v.1"/></svg></span>
+  <h3>Two more dependencies are pinned to multi-year-old commits</h3>
+  <span class="sub">#5 confirmed by the verifier, in <code><span class="dir"></span><span class="fn">go.mod:200</span></code></span>
+  <span class="side"><span class="pill c">Confirmed</span></span>
+  <span class="go"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></span>
+</a></li></ol>
+    <div class="grp r"><span class="st r"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m3.8 12.2 8.4-8.4"/></svg></span>Rejected <span class="cnt">3</span><small>ruled out by the verifier; the reason is on each one</small></div>
+    <ol class="rows r"><li><a class="row" href="finding.html">
+  <span class="st r"><svg class="ic " width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m3.8 12.2 8.4-8.4"/></svg></span>
+  <h3>Insecure serving path skips authentication</h3>
+  <span class="sub">#6 rejected by the verifier, in <code><span class="dir">pkg/server/</span><span class="fn">deprecated_insecure_serving.go:88</span></code></span>
+  <span class="side"><span class="pill r">Rejected</span></span>
+  <span class="go"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></span>
+</a></li><li><a class="row" href="finding.html">
+  <span class="st r"><svg class="ic " width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m3.8 12.2 8.4-8.4"/></svg></span>
+  <h3>Unsafe delete of corrupt objects bypasses admission</h3>
+  <span class="sub">#7 rejected by the verifier, in <code><span class="dir">pkg/endpoints/handlers/</span><span class="fn">delete.go</span></code></span>
+  <span class="side"><span class="pill r">Rejected</span></span>
+  <span class="go"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></span>
+</a></li><li><a class="row" href="finding.html">
+  <span class="st r"><svg class="ic " width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m3.8 12.2 8.4-8.4"/></svg></span>
+  <h3>CEL regex patterns are compiled from user input</h3>
+  <span class="sub">#8 rejected by the verifier, in <code><span class="dir">pkg/cel/library/</span><span class="fn">regex.go:152</span></code></span>
+  <span class="side"><span class="pill r">Rejected</span></span>
+  <span class="go"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></span>
+</a></li></ol>
+  </section>
+  <div class="foot"><p class="mocknote">Mockup, direction D. Example content from a recorded scan; nothing here is wired up. <a href="../../index.html">Compare the directions</a></p></div>
+</main>
+</body>
+</html>
