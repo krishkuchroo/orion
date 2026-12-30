@@ -1,10 +1,13 @@
 """The server's chat turn (orion/ui/chat.py), which runs the shared agent loop: a scripted model, a stub graph and a
 temp repo -- no MLX, no Neo4j. A turn ends on a {"action": "final"} reply; prose alone never ends one."""
+import dataclasses
+import io
 import json
 import threading
 
 import pytest
 
+from orion.agent.config import ModelConfig
 from orion.lm.model import ContextOverflow, GenResult
 from orion.ui import chat
 
@@ -300,13 +303,13 @@ def test_model_slot_loads_once_and_unloads():
         def unload(self):
             unloaded.append(1)
 
-    slot = chat.ModelSlot("/m/base", loader=lambda path: loads.append(path) or M())
+    slot = chat.ModelSlot("/m/base", loader=lambda cfg: loads.append(cfg.path) or M())
     assert slot.state()["loaded"] is False and slot.state()["path"] == "/m/base"
     with slot.acquire() as a:
         pass
     with slot.acquire() as b:
         assert a is b
-    assert loads == ["/m/base"] and slot.state()["loaded"] is True and slot.state()["load_seconds"] >= 0
+    assert loads == ["/m/base"] and slot.state()["loaded"] is True and slot.load_seconds >= 0
     slot.unload()
     assert unloaded == [1] and slot.state()["loaded"] is False
 
@@ -335,4 +338,65 @@ def test_model_slot_load_failure_is_reported():
     with pytest.raises(FileNotFoundError):
         with slot.acquire():
             pass
-    assert slot.state()["loaded"] is False and "no weights" in slot.state()["error"]
+    assert slot.state()["loaded"] is False and "no weights" in slot.error
+
+
+LOCAL_CFG = ModelConfig(provider="local", path="/m/qwen-4bit", base_url=None, model=None, api_key=None, context_cap=8000)
+REMOTE_CFG = ModelConfig(provider="openai", path=None, base_url="https://api.example.com/v1", model="big-model",
+                         api_key="sk-secret", context_cap=8000)
+
+
+def test_slot_state_shape():
+    state = chat.ModelSlot(LOCAL_CFG, loader=lambda cfg: object()).state()
+    assert set(state) == {"loaded", "busy", "name", "provider", "remote", "path", "host"}
+    assert state == {"loaded": False, "busy": False, "name": "qwen-4bit", "provider": "local", "remote": False,
+                     "path": "/m/qwen-4bit", "host": None}
+
+
+def test_slot_state_for_an_endpoint_never_has_the_key():
+    slot = chat.ModelSlot(REMOTE_CFG, loader=lambda cfg: object())
+    assert slot.state() == {"loaded": False, "busy": False, "name": "big-model", "provider": "openai", "remote": True,
+                            "path": None, "host": "api.example.com"}
+    assert "sk-secret" not in json.dumps(slot.state()) and slot.available() == (True, None)
+    local = dataclasses.replace(REMOTE_CFG, base_url="http://localhost:8080/v1")
+    assert chat.ModelSlot(local).state()["remote"] is False
+    missing = chat.ModelSlot(dataclasses.replace(REMOTE_CFG, model=None)).available()
+    assert missing[0] is False and "ORION_LLM_MODEL" in missing[1]
+
+
+def test_slot_availability_of_a_local_model(tmp_path):
+    assert chat.ModelSlot(str(tmp_path)).available() == (True, None)
+    ok, why = chat.ModelSlot(str(tmp_path / "none")).available()
+    assert ok is False and "not found" in why
+
+
+# ---- a remote model -----------------------------------------------------------------------------
+
+class RemoteModel(FakeModel):
+    name, remote, base_url = "big-model", True, "https://api.example.com/v1"
+
+
+def test_remote_model_emits_the_notice_once_per_session(repo, tmp_path):
+    model = RemoteModel([ACTION, final("one."), final("two.")])
+    first, session = _run(model, repo, tmp_path)
+    second, _ = _run(model, repo, tmp_path, session=session, message="and again?")
+    notices = [p["text"] for k, p in first + second if k == "notice"]
+    assert notices == [chat.REMOTE_NOTICE.format(name="big-model", host="api.example.com")]
+    assert notices[0] == "Using the remote model big-model at api.example.com. Code from this repo is sent to it."
+
+
+def test_a_dropped_stream_raises_and_chat_reports_one_error(repo, tmp_path):
+    """The endpoint goes away in the middle of the answer: one error event, then done, and a valid session file."""
+    from orion.agent import models
+
+    def opener(request, timeout=None):
+        return io.BytesIO(b'data: {"choices":[{"delta":{"content":"{\\"action\\":\\"final\\",\\"answer\\":\\"It is"}}]}\n\n')
+
+    model = models.OpenAICompatModel("https://api.example.com/v1", "big-model", opener=opener)
+    events, session = _run(model, repo, tmp_path)
+    assert [k for k, _ in events if k not in ("token", "notice")] == ["start", "error", "done"]
+    assert sum(k == "error" for k, _ in events) == 1 and "closed the stream early" in dict(events)["error"]["text"]
+    assert "".join(p["text"] for k, p in events if k == "token") == "It is"
+    with open(session.path, encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f]
+    assert [r.get("role") for r in rows] == [None, "user", "assistant"] and rows[2]["text"] == "" and rows[2]["error"]

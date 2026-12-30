@@ -344,7 +344,22 @@ def test_scan_start_unloads_nothing_itself_and_reports_busy(env, monkeypatch):
 
 def test_model_route(env):
     m = env.client.get("/api/model").json()
-    assert m["loaded"] is False and m["exists"] is True and m["path"].endswith("orion-lm-base")
+    assert m["loaded"] is False and m["path"].endswith("orion-lm-base")
+    assert set(m) == {"loaded", "busy", "name", "provider", "remote", "path", "host"}
+    assert (m["name"], m["provider"], m["remote"], m["host"]) == ("orion-lm-base", "local", False, None)
+
+
+def test_chat_config_uses_the_configured_model_and_falls_back_to_the_models_folder(tmp_path):
+    models = tmp_path / "models"
+    (models / "orion-lm-base").mkdir(parents=True)
+    env = {"XDG_CACHE_HOME": str(tmp_path / "cache"), "ORION_CONFIG": str(tmp_path / "orion.toml")}
+    (tmp_path / "orion.toml").write_text("")
+    assert server._chat_config(str(models), env).path == str(models / "orion-lm-base")      # nothing chosen
+    chosen = server._chat_config(str(models), {**env, "ORION_LLM_PATH": "/elsewhere/model"})
+    assert chosen.path == "/elsewhere/model"
+    remote = server._chat_config(str(models), {**env, "ORION_LLM_PROVIDER": "openai", "ORION_LLM_MODEL": "big",
+                                               "ORION_LLM_BASE_URL": "https://api.example.com/v1"})
+    assert (remote.provider, remote.model) == ("openai", "big")
 
 
 def test_files_route_filters(env):

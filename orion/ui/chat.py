@@ -14,47 +14,52 @@ import time
 from dataclasses import replace
 
 from orion.agent import chat as agent_chat
+from orion.agent import config as agent_config
 from orion.agent.chat import CHAT_BUDGET, REMOTE_NOTICE, finding_context  # noqa: F401 -- re-exported
+from orion.agent.config import ModelConfig
 from orion.agent.sessions import SAMPLING, ChatSession, list_sessions  # noqa: F401 -- re-exported
 from orion.agent.tools import ToolContext
 
 MAX_TOOLS = CHAT_BUDGET.max_steps
 ROW_LIMIT = 15                # kept for callers that pass it; each tool now has its own row limit
-MAX_REPLY_TOKENS = 700
-CONTEXT_CAP = 8000
 
 
 # ---- the model slot ------------------------------------------------------------------------------
 
-def _default_loader(path: str):
-    from orion.lm import model as lm_model    # MLX is imported only when a model is really loaded
-    return lm_model.load(path, constrain=False, max_tokens=MAX_REPLY_TOKENS, context_cap=CONTEXT_CAP, seed=0)
+def _default_loader(cfg: ModelConfig):
+    from orion.agent import models    # MLX is imported only when a local model is really loaded
+    return models.open_model(cfg)
 
 
 class ModelSlot:
-    """The one chat model the server may hold. Loaded on first use, used by one generation at a
-    time, and unloaded (after cancelling any generation in flight) when a scan needs the memory."""
+    """The one chat model the server may hold: the local model or a configured endpoint (`orion.agent.config`).
+    Loaded on first use, used by one generation at a time, and unloaded (after cancelling any generation in
+    flight) when a scan needs the memory. A plain folder path instead of a config means the local model there."""
 
-    def __init__(self, path: str, loader=_default_loader):
-        self.path, self._loader = path, loader
+    def __init__(self, cfg: ModelConfig | str, loader=_default_loader):
+        if isinstance(cfg, str):
+            cfg = ModelConfig(provider="local", path=cfg, base_url=None, model=None, api_key=None,
+                              context_cap=agent_config.DEFAULT_CONTEXT_CAP)
+        self.cfg, self._loader = cfg, loader
+        self.path = cfg.path if cfg.provider == "local" else None
+        self.error: str | None = None           # why the last load failed
+        self.load_seconds: float | None = None
         self._lock = threading.Lock()
         self._model = None
         self._cancel = threading.Event()
-        self._state = {"loading": False, "load_seconds": None, "backend": None, "error": None}
 
     @contextlib.contextmanager
     def acquire(self):
         with self._lock:
             if self._model is None:
-                self._state.update(loading=True, error=None)
+                self.error = None
                 t0 = time.perf_counter()
                 try:
-                    self._model = self._loader(self.path)
+                    self._model = self._loader(self.cfg)
                 except BaseException as exc:
-                    self._state.update(loading=False, error=f"{exc.__class__.__name__}: {exc}")
+                    self.error = f"{exc.__class__.__name__}: {exc}"
                     raise
-                self._state.update(loading=False, load_seconds=round(time.perf_counter() - t0, 2),
-                                   backend=getattr(self._model, "backend", None))
+                self.load_seconds = round(time.perf_counter() - t0, 2)
             yield self._model
 
     def cancelled(self) -> bool:
@@ -70,13 +75,25 @@ class ModelSlot:
                 model, self._model = self._model, None
                 if model is not None and hasattr(model, "unload"):
                     model.unload()
-                self._state.update(load_seconds=None, backend=None)
+                self.load_seconds = None
         finally:
             self._cancel.clear()
 
+    def available(self) -> tuple[bool, str | None]:
+        """(whether a question can be asked, why not). Nothing is loaded or contacted to find out."""
+        if self.cfg.provider == "local":
+            ok = bool(self.path) and os.path.isdir(self.path)
+            return ok, None if ok else f"Chat model not found at {self.path}."
+        ok = bool(self.cfg.base_url and self.cfg.model)
+        return ok, None if ok else "The model endpoint needs ORION_LLM_BASE_URL and ORION_LLM_MODEL."
+
     def state(self) -> dict:
-        return {"loaded": self._model is not None, "path": self.path,
-                "exists": os.path.isdir(self.path), "busy": self.busy(), **self._state}
+        """What `GET /api/model` returns. The API key is never part of it."""
+        local = self.cfg.provider == "local"
+        name = os.path.basename(os.path.normpath(self.path)) if local and self.path else self.cfg.model
+        return {"loaded": self._model is not None, "busy": self.busy(), "name": name or "",
+                "provider": self.cfg.provider, "remote": agent_config.is_remote(self.cfg),
+                "path": self.path, "host": None if local else agent_config.host_of(self.cfg.base_url or "")}
 
 
 # ---- starter questions ---------------------------------------------------------------------------
