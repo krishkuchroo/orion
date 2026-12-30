@@ -228,6 +228,13 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
         on_event(_event("build", "done", detail=f"using existing scan_id {scan_id}"))
         if args.repo:
             _index_semantic()   # --scan-id path: read spans from the already-persisted graph
+            # ---- overlay: the text was just re-indexed, so link the functions to it again ----
+            from .graph import overlay_store
+            try:
+                overlay_store.link_text(scan_id)
+            except Exception as exc:  # noqa: BLE001 -- best-effort, like the index itself
+                on_event(_event("build", "error", detail=f"linking functions to their text failed: {exc}"))
+            # ---- end overlay ----
 
     # Best-effort: ensure the GLOBAL exploit-reference corpus is indexed (once) so the verifier's
     # exploit_search tool works. Builds ONLY if the metadata file is present locally -- never
@@ -492,6 +499,8 @@ def _run_reanalyze(args: argparse.Namespace) -> int:
     pf = out["pathfind"]
     print(f"reanalyzed {out['scan_id']} (profile {out['profile']}): {out['removed']} CandidateFlows removed, "
           f"{out['written']} written ({pf['sources']} sources, {pf['sinks']} sink hits)")
+    if out["overlay"].startswith("error:"):     # overlay
+        print(f"orion reanalyze: the overlay's flow level was not refreshed: {out['overlay']}", file=sys.stderr)
     return 0
 
 

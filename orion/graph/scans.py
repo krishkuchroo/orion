@@ -13,11 +13,12 @@ Which labels each caller deletes is deliberate:
     them concurrently with persist) and the scan's record.
   - GraphDB.clear_scan / gc: SCAN_LABELS, everything the scan owns.
 
-The record is one `(:OrionScan {scan_id, commit, profile, orion_version, status, built_at, counts})`
-node per scan. `graph_build.build` writes status "building" before persist clears the partition
+The record is one `(:OrionScan {scan_id, commit, profile, orion_version, status, built_at, counts,
+overlay})` node per scan. `graph_build.build` writes status "building" before persist clears the partition
 and "complete" after persist returns, so a crashed build stays "building" and `--scan-id` refuses
 it. `counts` is a JSON string (Neo4j properties can't hold maps). OrionScan is NOT a NODE_KEY label
 (persist never writes or clears it) and GraphDB.schema() hides it, so get_schema is unchanged.
+`overlay` is the state of the security overlay (graph/overlay_store.py); a scan without one has none.
 """
 from __future__ import annotations
 
@@ -32,9 +33,11 @@ from .. import config
 from .schema import NODE_KEY
 
 # Every label a node carrying a scan_id can have. NODE_KEY = the static graph (persist); Chunk = the
-# semantic index (embed.py); OrionScan = the scan record. A new label carrying scan_id must be added
+# semantic index (embed.py); OrionScan = the scan record; the rest = the security overlay
+# (overlay_store.OVERLAY_LABELS, spelled out because that module imports this one). A new label carrying scan_id must be added
 # here or a scan delete misses it (tests/test_scan_delete.py checks the live database).
-SCAN_LABELS: tuple[str, ...] = (*NODE_KEY, "Chunk", "OrionScan")
+SCAN_LABELS: tuple[str, ...] = (*NODE_KEY, "Chunk", "OrionScan",
+                                "Guard", "Repo", "Folder", "Finding", "Route")
 
 DELETE_BATCH_SIZE = 10000
 
@@ -110,13 +113,16 @@ def mark_building(scan_id: str, *, commit: str, profile: str) -> None:
     with _session() as s:
         s.run(f"MERGE (r:{RECORD} {{scan_id:$sid}}) "
               "SET r.commit = $commit, r.profile = $profile, r.orion_version = $version, "
-              "r.status = $status, r.built_at = $now, r.counts = null",
+              "r.status = $status, r.built_at = $now, r.counts = null, r.overlay = null",
               sid=scan_id, commit=commit, profile=profile, version=__version__,
               status=BUILDING, now=_now()).consume()
 
 
-def mark_complete(scan_id: str, counts: dict, **extra) -> None:
-    """Set status 'complete' and store `counts` (as JSON) plus any `extra` scalar properties."""
+def mark_complete(scan_id: str, counts: dict, *, overlay: str | None = None, **extra) -> None:
+    """Set status 'complete' and store `counts` (as JSON) plus any `extra` scalar properties. `overlay` is
+    the overlay's status (see overlay_store.status); None leaves what the record says."""
+    if overlay is not None:
+        extra["overlay"] = overlay
     with _session() as s:
         rec = s.run(f"MATCH (r:{RECORD} {{scan_id:$sid}}) SET r.status = $status, r.counts = $counts, "
                     "r += $extra RETURN count(r) AS n",

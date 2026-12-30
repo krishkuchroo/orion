@@ -18,7 +18,8 @@ import time
 from datetime import datetime, timezone
 
 from .contracts import OnEvent, ProgressEvent
-from .graph import deps, joern_adapter, pathfind, persist, profiles, reachability, scans
+from .graph import deps, joern_adapter, overlay_store, pathfind, persist, profiles, reachability, scans
+from .graph import overlay as overlay_plan      # `overlay` is a parameter of build()
 
 
 def _event(phase: str, event: str, *, detail: str = "") -> ProgressEvent:
@@ -86,6 +87,25 @@ def _precompute(on_event: OnEvent | None, label: str, fn) -> dict:
         return {"error": f"{type(exc).__name__}: {exc}"}
 
 
+def _write_overlay(batch, envelope: dict, profile: profiles.Profile, repo_path: str,
+                   on_event: OnEvent | None) -> str:
+    """Lay the security overlay over the persisted scan and return its status for the scan record. Same
+    contract as `_precompute`: a failure is one 'build'/'error' event, never a failed build."""
+    def run() -> dict:
+        written = overlay_store.write(overlay_plan.build_plan(batch, envelope, profile, repo_path))
+        return {**written, "linked": overlay_store.link_text(batch.scan_id)}
+
+    out = _precompute(on_event, "overlay", run)
+    if "error" in out:
+        return overlay_store.error_status(out["error"])
+    if on_event is not None:
+        on_event(_event("build", "timing", detail=f"overlay: {out['linked']} functions linked to their text"))
+        if out["mismatches"]:
+            on_event(_event("build", "warn", detail="the overlay was not written as planned -- "
+                                                    + "; ".join(out["mismatches"])))
+    return overlay_store.COMPLETE
+
+
 def _record_counts(summary, **precompute) -> dict:
     """What the scan record keeps: rows written per label / rel type, persist's mismatches, and the
     precompute summaries."""
@@ -126,7 +146,7 @@ def build(repo_path: str, language: str | None = None,
           on_event: OnEvent | None = None, *,
           stream: bool = False, queue_size: int = 64,
           scan_id: str | None = None, mem_stats_path: str | None = None,
-          on_batch=None, profile: profiles.Profile | None = None) -> str:
+          on_batch=None, profile: profiles.Profile | None = None, overlay: bool = True) -> str:
     """Build `repo_path` into Orion's graph and return its scan_id. Clears then loads that scan.
 
     `language` pins the Joern frontend (jssrc/pythonsrc/gosrc/javasrc), overriding auto-detection;
@@ -153,7 +173,10 @@ def build(repo_path: str, language: str | None = None,
     `profile`, when given, is used instead of `profiles.select_profile(...)` for BOTH the taint-source
     model and the pathfind sink vocabulary (e.g. `profiles.with_lm_sinks(...)`); None keeps the
     auto-selected profile exactly as before. A non-default `profile` also gets its own scan_id (see
-    `scan_id_for`)."""
+    `scan_id_for`).
+
+    `overlay` adds the security overlay (graph/overlay.py) once persist and `on_batch` are both done. It
+    changes nothing persist wrote, and a failure is recorded on the scan instead of raised."""
     scan_id = scan_id or scan_id_for(repo_path, profile)
     frontend, display_language = joern_adapter.resolve_language(repo_path, language)
     if on_event is not None:
@@ -233,8 +256,9 @@ def build(repo_path: str, language: str | None = None,
         th.join()
     else:
         summary, _ = _timed(on_event, "persist", lambda: persist.persist(batch))
+    overlay_status = _write_overlay(batch, envelope, profile, repo_path, on_event) if overlay else None
     scans.mark_complete(scan_id, _record_counts(summary, reachability=reach, centrality=cent,
-                                                pathfind=flows))
+                                                pathfind=flows), overlay=overlay_status)
     if on_event is not None:
         warn = _persist_warning(summary)
         if warn is not None:

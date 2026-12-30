@@ -139,3 +139,23 @@ def test_nodegoat_reanalyze_equals_build(neo4j_driver, scan_ids):
     assert not d, "reanalyze vs build:\n" + graph_snapshot.format_diff(d)
     golden = json.loads((Path(__file__).parent / "golden" / "nodegoat_default.json").read_text())
     assert not graph_snapshot.diff(golden, built)
+
+
+def test_reanalyze_refreshes_the_overlay_flow_level(live_neo4j_writes, neo4j_driver, scan_ids, repo, monkeypatch):  # noqa: F811
+    """The new CandidateFlows get their flow level back; if that fails the flows stay and the record says so."""
+    from orion.graph import overlay_store
+    sid = scan_ids()
+    graph_build.build(repo, "jssrc", stream=False, scan_id=sid)
+    assert overlay_store.status(sid) == "complete"
+    before = _shape(neo4j_driver, sid)
+    assert before[1]["STEP"] > 0
+    assert cli.main(["reanalyze", "--scan-id", sid]) == 0
+    assert _shape(neo4j_driver, sid) == before and overlay_store.status(sid) == "complete"
+
+    def boom(scan_id):
+        raise RuntimeError("refresh exploded")
+
+    monkeypatch.setattr(overlay_store, "refresh_flows", boom)
+    assert cli.main(["reanalyze", "--scan-id", sid]) == 0
+    assert _shape(neo4j_driver, sid)[0] == before[0]
+    assert overlay_store.status(sid) == "error: RuntimeError: refresh exploded"

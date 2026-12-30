@@ -17,7 +17,7 @@ import re
 from neo4j import READ_ACCESS, GraphDatabase, Query
 
 from . import config
-from .graph import scans
+from .graph import overlay_store, scans
 from .graph.schema import NODE_KEY
 
 _WRITE = re.compile(r"\b(CREATE|MERGE|DELETE|SET|REMOVE|DROP|DETACH)\b", re.IGNORECASE)
@@ -76,6 +76,21 @@ def _has_write_keyword(query: str) -> bool:
     return bool(_WRITE.search(blank(query)))
 
 
+def _base_node_row(row) -> bool:
+    """True for a `db.schema.nodeTypeProperties` row about the base graph: not the scan record, not an
+    overlay label, not an overlay property on a base label."""
+    labels = row["nodeLabels"]
+    return not any(label == scans.RECORD or label in overlay_store.OVERLAY_LABELS
+                   or row["propertyName"] in overlay_store.OVERLAY_PROPS.get(label, ()) for label in labels)
+
+
+def _base_rel_row(row) -> bool:
+    """The same for a `db.schema.relTypeProperties` row, whose type reads ":`FLOWS_TO`"."""
+    rtype = row["relType"].strip(":`")
+    return (rtype not in overlay_store.OVERLAY_RELS
+            and row["propertyName"] not in overlay_store.OVERLAY_REL_PROPS.get(rtype, ()))
+
+
 class GraphDB:
     """A thin read-only wrapper over the scan graph (plus a single-scan clear for reloads)."""
 
@@ -122,11 +137,13 @@ class GraphDB:
         Orion's own frozen CPG vocabulary (schema.py's NODE_KEY set), not the target repo's
         structure, so the shape is identical regardless of which repo was scanned; unlike
         run_cypher/semantic_search it is intentionally not scan_id-scoped. The :OrionScan
-        bookkeeping record (graph/scans.py) is not part of that vocabulary and is left out."""
+        bookkeeping record (graph/scans.py) and the security overlay (graph/overlay_store.py) are not
+        part of that vocabulary and are left out."""
         with self._driver.session(database=config.NEO4J_DATABASE) as s:
             node_properties = [dict(r) for r in s.run("CALL db.schema.nodeTypeProperties()")
-                               if scans.RECORD not in r["nodeLabels"]]
-            relationship_properties = [dict(r) for r in s.run("CALL db.schema.relTypeProperties()")]
+                               if _base_node_row(r)]
+            relationship_properties = [dict(r) for r in s.run("CALL db.schema.relTypeProperties()")
+                                       if _base_rel_row(r)]
             return {
                 "node_properties": node_properties,
                 "relationship_properties": relationship_properties,
