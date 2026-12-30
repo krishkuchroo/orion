@@ -18,9 +18,17 @@ def test_wide_sql_hints_reach_every_stack(tmp_path):
     assert set(profiles.GENERIC.sink_hints["sql"]) <= set(profiles.SQL_SINK_HINTS)
 
 
-def test_a_profiles_own_sql_still_wins(tmp_path):
-    own = profiles.Profile(name="own", sink_hints={"sql": ("runSql",)})
-    assert profiles.role_vocab(own, tmp_path).sink_hints["sql"] == ("runSql",)
+def test_express_and_generic_both_get_the_wide_hints(tmp_path):
+    for profile in (profiles.EXPRESS, profiles.GENERIC):
+        sql = profiles.role_vocab(profile, tmp_path).sink_hints["sql"]
+        assert set(profiles.SQL_SINK_HINTS) <= set(sql)
+        assert "prepareStatement" in sql
+
+
+def test_a_profiles_own_sql_comes_first_without_duplicates(tmp_path):
+    own = profiles.Profile(name="own", sink_hints={"sql": ("runSql", "query")})
+    assert profiles.role_vocab(own, tmp_path).sink_hints["sql"] == (
+        "runSql", "query", *(h for h in profiles.SQL_SINK_HINTS if h != "query"))
 
 
 def test_peer_dependency_counts_for_express(tmp_path):

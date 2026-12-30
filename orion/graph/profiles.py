@@ -238,11 +238,12 @@ def detect_packs(repo_path: str | Path) -> tuple[GuardPack, ...]:
 
 
 def role_vocab(profile: Profile, repo_path: str | Path) -> RoleVocab:
-    """The profile's sinks widened with the LM, generic and SQL categories (the profile wins a
-    clash, then the wide SQL list), plus sanitizer hints and the repo's guard packs."""
+    """The profile's sinks widened with the LM, generic and SQL categories, plus sanitizer hints and
+    the repo's guard packs. The profile wins a clash, except "sql", which is a union for every
+    profile: its own hints first, then the rest of SQL_SINK_HINTS."""
+    sql = tuple(dict.fromkeys((*profile.sink_hints.get("sql", ()), *SQL_SINK_HINTS)))
     return RoleVocab(
-        sink_hints={**LM_SINK_HINTS, **GENERIC.sink_hints, "sql": SQL_SINK_HINTS,
-                    **profile.sink_hints},
+        sink_hints={**LM_SINK_HINTS, **GENERIC.sink_hints, **profile.sink_hints, "sql": sql},
         sanitizer_hints=_SANITIZER_HINTS,
         packs=detect_packs(repo_path),
     )
