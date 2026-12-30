@@ -17,7 +17,7 @@ from __future__ import annotations
 from neo4j import GraphDatabase
 
 from .. import config
-from . import overlay_store, pathfind, persist, profiles, scans, schema
+from . import findings_store, overlay_store, pathfind, persist, profiles, scans, schema
 
 
 class ReanalyzeRefused(RuntimeError):
@@ -92,6 +92,7 @@ def reanalyze(scan_id: str, engine: str | None = None) -> dict:
                        "CandidateFlow": written["counts"].get("CandidateFlow", {}).get("written", 0)}
     counts["mismatches"] = counts.get("mismatches", []) + written["mismatches"]
     counts["precompute"] = {**counts.get("precompute", {}), "pathfind": summary}
+    findings_store.relink(scan_id)      # they pointed at the flows just replaced
     overlay, mismatches = overlay_store.redo(scan_id, "refresh_flows")
     counts["mismatches"] += [f"overlay {m}" for m in mismatches]
     scans.mark_complete(scan_id, counts, reanalyzed_at=scans._now())

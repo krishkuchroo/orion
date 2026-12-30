@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from orion import cli, graph_build
-from orion.graph import overlay, overlay_store, scans
+from orion.graph import findings_store, overlay, overlay_store, scans
 from tests.test_cli_engine import _repo, _stub_env
 from tests.test_sink_profile import _stub_build
 
@@ -19,6 +19,7 @@ def build(monkeypatch, tmp_path):
     batch = SimpleNamespace(scan_id="sid", nodes=[], edges=[])
     monkeypatch.setattr(graph_build.joern_adapter, "normalize", lambda *a, **k: batch)
     steps, events = [], []
+    monkeypatch.setattr(findings_store, "relink", lambda sid: 0)
     monkeypatch.setattr(overlay_store, "clear", lambda sid: steps.append("clear"))
     monkeypatch.setattr(graph_build.persist, "persist", lambda b: steps.append("persist") or {})
     monkeypatch.setattr(graph_build.scans, "mark_complete",

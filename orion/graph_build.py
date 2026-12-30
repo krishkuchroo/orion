@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timezone
 
 from .contracts import OnEvent, ProgressEvent
-from .graph import deps, joern_adapter, overlay_store, pathfind, persist, profiles, reachability, scans
+from .graph import deps, findings_store, joern_adapter, overlay_store, pathfind, persist, profiles, reachability, scans
 from .graph import overlay as overlay_plan      # `overlay` is a parameter of build()
 
 
@@ -97,6 +97,7 @@ def _write_overlay(scan_id: str, make_plan, on_event: OnEvent | None) -> tuple[s
 
     def run() -> dict:
         overlay_store.clear(scan_id)
+        findings_store.relink(scan_id)      # findings outlive the nodes persist just replaced
         if make_plan is None:
             return {}
         mismatches.extend(overlay_store.write(make_plan())["mismatches"])

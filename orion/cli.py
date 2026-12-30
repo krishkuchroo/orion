@@ -20,6 +20,7 @@ needs, or the scan is refused with the command that rebuilds it.
 
     orion gc --keep 3 [--prefix P] [--dry-run] [--include-unrecorded]   # delete old scan partitions
     orion reanalyze --scan-id <id> [--engine claude|lm]   # recompute CandidateFlows, no Joern
+    orion check --scan-id <id> [--json | --fingerprint]   # does this scan's graph hold together?
 
 graph_build / embed / discover / verify pull in the Neo4j driver, the local embedding model, and
 the `claude` CLI subprocess wrapper. Those are imported LAZILY inside `_run_scan`, not at module
@@ -370,6 +371,13 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
 
     # The run dir always keeps its own verdicts, so a finished run can be reopened (and replayed).
     write_verdicts_json(Path(run_dir) / "verdicts.json", verdicts)
+    # ---- findings in the graph: a copy of verdicts.json that can be queried ----
+    from .graph import findings_store
+    try:
+        findings_store.write(scan_id, Path(run_dir).name, getattr(args, "engine", "claude"), verdicts)
+    except Exception as exc:  # noqa: BLE001 -- verdicts.json is the record; the graph copy is best-effort
+        on_event(_event("report", "error", detail=f"findings were not written to the graph: {exc}"))
+    # ---- end findings ----
     if args.json:
         n = write_verdicts_json(args.json, verdicts)
         print(f"\nwrote {n} verdicts to {args.json}")
@@ -440,6 +448,14 @@ def _build_parser() -> argparse.ArgumentParser:
     idx.add_argument("--refresh", action="store_true",
                      help="re-download the Metasploit metadata index before building")
 
+    # ---- check ----------------------------------------------------------------------------------
+    chk = sub.add_parser("check", help="check that a scan's graph holds together (exit 1 when it does not)")
+    chk.add_argument("--scan-id", dest="scan_id", required=True)
+    chk.add_argument("--json", dest="as_json", action="store_true", help="print the checks as JSON")
+    chk.add_argument("--fingerprint", action="store_true",
+                     help="print counts and digests as JSON instead, to compare two builds of one commit")
+    # ---- end check ------------------------------------------------------------------------------
+
     # ---- agent: model + doctor ------------------------------------------------------------------
     model = sub.add_parser("model", help="manage the local agent model")
     pull = model.add_subparsers(dest="model_cmd", required=True).add_parser(
@@ -465,6 +481,11 @@ def main(argv: list[str] | None = None) -> int:
         return _run_gc(args)
     if args.cmd == "reanalyze":
         return _run_reanalyze(args)
+    # ---- check ----
+    if args.cmd == "check":
+        from . import check
+        return check.main(args.scan_id, as_json=args.as_json, as_fingerprint=args.fingerprint)
+    # ---- end check ----
     # ---- agent: model + doctor ----
     if args.cmd == "model":
         return _run_model_pull(args)

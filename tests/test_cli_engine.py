@@ -23,7 +23,7 @@ def _stub_env(monkeypatch) -> list[dict]:
     import orion.embed as embed
     import orion.graphdb as graphdb
     import orion.monitor as monitor
-    from orion.graph import overlay_store, scans
+    from orion.graph import findings_store, overlay_store, scans
 
     class _NoDB:
         def __init__(self):
@@ -33,6 +33,7 @@ def _stub_env(monkeypatch) -> list[dict]:
     monkeypatch.setattr(scans, "check_usable", lambda *a, **k: None)   # the --scan-id record gate
     monkeypatch.setattr(embed, "index", lambda *a, **k: None)
     monkeypatch.setattr(overlay_store, "redo", lambda scan_id, stage: ("missing", []))
+    monkeypatch.setattr(findings_store, "write", lambda *a: 0)
     monkeypatch.setattr(embed, "ensure_exploit_index", lambda *a, **k: False)
     events: list[dict] = []
     monkeypatch.setattr(monitor, "run_logger", lambda run_dir, quiet=False: events.append)
