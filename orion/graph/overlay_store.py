@@ -39,7 +39,7 @@ _ROLLED_UP = ("n_functions", "n_entry_points", "n_unguarded", "n_guard_unknown",
 # Every overlay property on a base label, and on a base relationship type. A property missing here would
 # show up in get_schema and survive `clear`; tests/test_overlay_store.py compares both with a real plan.
 OVERLAY_PROPS: dict[str, tuple[str, ...]] = {
-    "CpgMethod": ("line_end", *_ROLLED_UP),
+    "CpgMethod": ("line_end", "alias", *_ROLLED_UP),
     "CpgCall": ("is_source", "sink_category", "sink_match", "is_sanitizer"),
     "CpgFile": _ROLLED_UP,
     "EntryPoint": ("http_method", "route", "guarded"),

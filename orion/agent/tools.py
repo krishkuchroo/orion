@@ -7,7 +7,7 @@ returned. Three rules every ready-made tool keeps:
   - It cannot see another scan: every node pattern in its Cypher carries `{scan_id:$scan_id}`. The database binds
     only that value, so any other goes in as a literal, through `slice._lit` or `int`.
   - A scan without an overlay is an error, never an empty list. `search_code` is the exception: without an overlay
-    it still finds text, but cannot name the function.
+    it still finds text, but cannot name the function. An overlay that is only partly there adds a "warning".
   - Names, paths and code come from the scanned repo and are returned as they are. Whoever shows a result to a
     model passes it through `orion.lm.format` first.
 
@@ -25,7 +25,7 @@ from typing import Any, get_args
 
 from .. import check, embed
 from ..contracts import Decision
-from ..graph import pathfind
+from ..graph import overlay_store, pathfind
 from ..lm import tools as lm_tools
 from ..lm.slice import _lit
 
@@ -82,18 +82,28 @@ def _equals(prop: str, value: str | None) -> str | None:
     return None if value is None else f"{prop} = {_lit(value)}"
 
 
-def _require_overlay(ctx: ToolContext) -> None:
-    """`orion check` decides what counts as an overlay, so the two cannot disagree."""
+def _overlay_warning(ctx: ToolContext, needed: bool) -> str | None:
+    """What to add to a result when the overlay is only partly there. No overlay at all is an error if it is
+    `needed`. `orion check` decides what counts as an overlay, so the two cannot disagree."""
     found, there = check._overlay_present(ctx.db, ctx.scan_id)
-    if not there:
+    if not there and needed:
         raise _ToolError(found.detail)
+    if found.ok or not there:
+        return None
+    state = _query(ctx, f"MATCH (r:OrionScan {_S}) RETURN r.overlay AS overlay", 1)[0][0]["overlay"]
+    if state == overlay_store.COMPLETE:
+        return None
+    return _one_line(f"this scan's overlay is incomplete ({state}); rebuild it with: orion scan <repo>",
+                     4 * _ERROR_CHARS)
 
 
 # ─────────────────────────────── functions ───────────────────────────────
 def _resolve(ctx: ToolContext, name: str) -> dict:
-    """The one function `name` means: a full name, or the short name of exactly one of the repo's functions."""
+    """The one function `name` means: a full name, or the short name or alias of exactly one of the repo's
+    functions."""
     rows, more = _query(ctx, f"MATCH (m:CpgMethod {_S}) WHERE m.full_name = {_lit(name)} "
-                             f"OR (m.name = {_lit(name)} AND NOT coalesce(m.is_external, false)) "
+                             f"OR (({_equals('m.name', name)} OR {_equals('m.alias', name)}) "
+                             "AND NOT coalesce(m.is_external, false)) "
                              "RETURN m.full_name AS full_name, m.file_path AS file, m.line AS line, "
                              "m.line_end AS line_end ORDER BY full_name")
     rows = [r for r in rows if r["full_name"] == name] or rows
@@ -111,13 +121,14 @@ def _find_function(ctx: ToolContext, a: dict) -> dict:
     name = _lit(a["name"])
     return _listed(*_query(
         ctx, f"MATCH (m:CpgMethod {_S}) WHERE NOT coalesce(m.is_external, false) "
-             f"AND (m.full_name = {name} OR toLower(m.name) CONTAINS toLower({name})) "
+             f"AND (m.full_name = {name} OR toLower(m.name) CONTAINS toLower({name}) "
+             f"OR toLower(m.alias) CONTAINS toLower({name})) "
              f"OPTIONAL MATCH (e:EntryPoint {_S})-[:ENTERS_AT]->(m) "
              f"OPTIONAL MATCH (r:Route {_S})-[:HANDLED_BY]->(m) "
              "WITH m, count(e) + count(r) > 0 AS is_entry "
-             "RETURN m.full_name AS function, m.name AS name, m.file_path AS file, m.line AS line, "
-             "m.line_end AS line_end, is_entry "
-             f"ORDER BY CASE WHEN m.full_name = {name} THEN 0 WHEN m.name = {name} THEN 1 ELSE 2 END, "
+             "RETURN m.full_name AS function, coalesce(m.alias, m.name) AS name, m.file_path AS file, "
+             "m.line AS line, m.line_end AS line_end, is_entry "
+             f"ORDER BY CASE WHEN m.full_name = {name} THEN 0 WHEN {name} IN [m.name, m.alias] THEN 1 ELSE 2 END, "
              "file, line, function", a["limit"]))
 
 
@@ -137,7 +148,7 @@ def _callees(ctx: ToolContext, a: dict) -> dict:
              f"WHERE f.full_name = {caller} OPTIONAL MATCH (c)-[:RESOLVES_TO]->(m:CpgMethod {_S}) "
              # `new Handler()` is a call named <operator>.new that resolves to Handler, so go by the target.
              "WITH c, m WHERE NOT coalesce(m.full_name, c.name) STARTS WITH '<operator' "
-             "RETURN DISTINCT coalesce(m.name, c.name) AS name, m.full_name AS function, m.file_path AS file, "
+             "RETURN DISTINCT coalesce(m.alias, m.name, c.name) AS name, m.full_name AS function, m.file_path AS file, "
              "m.line AS line, m.is_external AS external "
              "ORDER BY coalesce(external, true), name, function", a["limit"]))
 
@@ -402,9 +413,9 @@ REGISTRY: dict[str, ToolSpec] = {spec.name: spec for spec in (
     ToolSpec("overview", "Summary and counts for the repo, a folder or a file, and what is directly inside it. "
                          "findings counts every stored verdict of every run, rejected ones too.",
              {"path": _param("string", "folder or file; empty for the whole repo", "")}, _overview),
-    ToolSpec("find_function", "Find the repo's functions by name or part of a name. A function without a name "
-                              "of its own is called <lambda>N, even when it is assigned to a property: find those "
-                              "with search_code.",
+    ToolSpec("find_function", "Find the repo's functions by name or part of a name, also the name of the property a "
+                              "function is assigned to. Any other function without a name is called <lambda>N: find "
+                              "those with search_code.",
              {"name": _param("string", "function name, or part of it"), "limit": _limit(10)}, _find_function),
     ToolSpec("callers", "The calls to a function that the graph could resolve. A function that is only passed as a "
                         "callback has none.",
@@ -450,7 +461,7 @@ REGISTRY: dict[str, ToolSpec] = {spec.name: spec for spec in (
 )}
 ALL: tuple[str, ...] = tuple(REGISTRY)
 
-_WITHOUT_OVERLAY = ("search_code", "read_code", "run_cypher")
+_RAW = ("read_code", "run_cypher")      # these do not look at the overlay
 _CLAMPED = ("limit", "k")
 
 
@@ -506,9 +517,11 @@ def call(ctx: ToolContext, name: str, args: dict) -> dict:
         if spec is None:
             raise _ToolError(f"no tool named {name!r}; the tools are: {', '.join(ALL)}")
         arguments = _arguments(spec, args)
-        if name not in _WITHOUT_OVERLAY:
-            _require_overlay(ctx)
-        return spec.fn(ctx, arguments)
+        if name in _RAW:
+            return spec.fn(ctx, arguments)
+        warning = _overlay_warning(ctx, needed=name != "search_code")
+        out = spec.fn(ctx, arguments)
+        return {**out, "warning": warning} if warning and "error" not in out else out
     except _ToolError as exc:
         return {"error": _one_line(str(exc), 4 * _ERROR_CHARS)}
     except Exception as exc:  # noqa: BLE001 -- the model gets an answer it can act on, whatever broke

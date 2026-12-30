@@ -116,6 +116,18 @@ def test_failed_overlay_names_the_rebuild():
     assert "boom" in out["error"] and "orion scan <repo>" in out["error"]
 
 
+def test_a_partial_overlay_is_a_warning(repo):
+    state = "error: link_text failed: 2 mismatches"
+    want = f"this scan's overlay is incomplete ({state}); rebuild it with: orion scan <repo>"
+
+    def search(*_):
+        return [{"file": "a.js", "span": "a.js:1-2", "text": "t", "score": 1}]
+    for name in tools.ALL:
+        out = tools.call(ctx(full_db(overlay=[{"overlay": state, "repos": 1}]), repo, search), name, ARGS[name])
+        assert "error" not in out and out.get("warning") == (None if name in ("read_code", "run_cypher") else want)
+        assert "warning" not in tools.call(ctx(full_db(), repo, search), name, ARGS[name])
+
+
 @pytest.mark.parametrize("name, args", [
     ("flow", {"flow_id": 7}), ("flow", {"flow_id": "7"}), ("flow", {}), ("nope", {}), (None, {}), (["flows"], {}),
     ("flows", None), ("flows", []), ("flows", {"limit": "many"}), ("flows", {"limit": True}),
@@ -164,6 +176,17 @@ def test_a_full_name_wins_over_short_names():
     db = FakeDb(("AS full_name", [SAVE, {**SAVE, "full_name": "save"}]), ("AS in_function", []))
     assert tools.call(ctx(db), "callers", {"function": "save"}) == {"rows": [], "row_count": 0, "truncated": False}
     assert "m.full_name = 'save'" in db.queries[-1]
+
+
+def test_a_property_name_finds_its_function():
+    db = FakeDb(("AS full_name", [{**SAVE, "full_name": "a.js::<lambda>4"}]))
+    tools.call(ctx(db), "callers", {"function": "validateLogin"})
+    assert "m.alias = 'validateLogin'" in db.queries[1] and "m.full_name = 'a.js::<lambda>4'" in db.queries[2]
+    two = FakeDb(("AS full_name", [{**SAVE, "full_name": f"{f}.js::<lambda>0"} for f in "ab"]))
+    assert "matches 2 functions" in tools.call(ctx(two), "read_function", {"function": "update"})["error"]
+    db = FakeDb()
+    tools.call(ctx(db), "find_function", {"name": "validateLogin"})
+    assert "toLower(m.alias) CONTAINS" in db.queries[1]
 
 
 def test_unknown_function_is_an_error():

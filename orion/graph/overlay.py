@@ -4,7 +4,7 @@
 `OverlayPlan`: extra properties for existing nodes and edges, plus a few new nodes and edges. It is a
 separate, add-only stage: it never changes the batch, and it never talks to a database.
 
-  level 0  parameters, method end lines, the provenance of each FLOWS_TO edge
+  level 0  parameters, method end lines and aliases, the provenance of each FLOWS_TO edge
   level 1  call roles (source / sink / sanitizer), Route nodes, entry-point routes, and guards
   flows    what each CandidateFlow starts at, ends at and passes through
   zoom     Repo and Folder nodes, and counts that roll up from functions to the repo
@@ -531,22 +531,35 @@ class _Routes:
         """The functions assigned to a property of this name. Joern calls the function of
         `this.show = (req, res) => {...}` `<lambda>N`, so its name is only in the assignment, on its own
         line. None stands for a value that is not a function we can point at."""
-        out: set[str | None] = set()
-        for path, line, value in self.properties.get(name, ()):
-            if _binds_itself(name, value):
-                continue
-            here = self.unnamed.get((path, line), [])
-            named = [f for f in self.by_name.get(name, ()) if self.methods[f].get("file_path") == path]
-            if not _INLINE_FUNCTION.match(value):
-                out.add(named[0] if value == name and len(named) == 1 else None)    # `exports.show = show`
-            elif len(own := [f for f in named if self.methods[f].get("line") == line]) == 1:
-                out.add(own[0])         # `exports.show = (..) => ..`: this one Joern does name `show`
-            elif here:
-                outer = min(here, key=len)      # functions inside it carry its full name as a prefix
-                out.add(outer if all(f == outer or f.startswith(outer + ":") for f in here) else None)
-            else:
-                out.add(None)
-        return out
+        return {self._assigned_function(name, *given) for given in self.properties.get(name, ())
+                if not _binds_itself(name, given[2])}
+
+    def _assigned_function(self, name: str, path: str, line: int, value: str) -> str | None:
+        """The same for one assignment."""
+        here = self.unnamed.get((path, line), [])
+        named = [f for f in self.by_name.get(name, ()) if self.methods[f].get("file_path") == path]
+        if not _INLINE_FUNCTION.match(value):
+            return named[0] if value == name and len(named) == 1 else None      # `exports.show = show`
+        if len(own := [f for f in named if self.methods[f].get("line") == line]) == 1:
+            return own[0]               # `exports.show = (..) => ..`: this one Joern does name `show`
+        if here:
+            outer = min(here, key=len)          # functions inside it carry its full name as a prefix
+            return outer if all(f == outer or f.startswith(outer + ":") for f in here) else None
+        return None
+
+    def aliases(self) -> dict[str, str]:
+        """`<lambda>N` full name -> the one property it is assigned to: "validateLogin" for the function of
+        `this.validateLogin = (..) => {..}`. A function that two properties seem to name gets none. An alias is a
+        name, not an identity: functions in different files may share one."""
+        found: dict[str, set[str]] = {}
+        for name, values in self.properties.items():
+            for path, line, value in values:
+                if _NAMED_FUNCTION.match(value):
+                    continue            # it has its own name, so a <lambda>N on this line is another function
+                full = self._assigned_function(name, path, line, value)
+                if full is not None and self.methods[full]["name"].startswith("<lambda"):
+                    found.setdefault(full, set()).add(name)
+        return {full: names.pop() for full, names in found.items() if len(names) == 1}
 
     def _hides(self, expr: str, file_path: str, standing: str | None, words: tuple[str, ...], depth: int = 0) -> bool:
         """True when what a name was given may hold a guard its own name does not show, or may not be the guard
@@ -1055,13 +1068,15 @@ def _emit_zoom(out: Batch, batch: Batch, by_file: dict[str, _Tally], repo_path: 
     return rows
 
 
-def _method_props(methods: dict[str, dict], envelope: dict, by_method: dict[str, _Tally]) -> list[dict]:
-    """End lines, and counts for the repo's own functions. A library function gets no counts: it is not
-    part of the repo's totals."""
+def _method_props(methods: dict[str, dict], envelope: dict, by_method: dict[str, _Tally],
+                  aliases: dict[str, str]) -> list[dict]:
+    """End lines, and an alias and counts for the repo's own functions. A library function gets no counts: it
+    is not part of the repo's totals. A None is not stored: Neo4j has no null properties."""
     ends = {n["props"].get("FULL_NAME"): n["props"]["LINE_NUMBER_END"] for n in envelope["nodes"]
             if n["label"] == "METHOD" and n["props"].get("LINE_NUMBER_END") is not None}
     return [{"full_name": full, "line_end": ends.get(full),
-             **({} if methods[full].get("is_external") else by_method[full].props())}
+             **({} if methods[full].get("is_external") else
+                {"alias": aliases.get(full), **by_method[full].props()})}
             for full in sorted(methods)]
 
 
@@ -1083,8 +1098,8 @@ def build_plan(batch: Batch, envelope: dict, profile: Profile, repo_path: str) -
 
     out = Batch(batch.scan_id)      # the overlay's own buffer, so its records are stamped like the graph's
     _emit_params(out, methods, envelope)
-    registrations = _Routes(calls, methods, set(entry_uid), sites).registrations(
-        vocab.packs, envelope.get("method_annotations", {}))
+    reader = _Routes(calls, methods, set(entry_uid), sites)
+    registrations = reader.registrations(vocab.packs, envelope.get("method_annotations", {}))
     _emit_guards(out, registrations, entry_uid)
     _emit_routes(out, registrations)
     entry_props = _entry_props(entry_uid, registrations)
@@ -1104,7 +1119,7 @@ def build_plan(batch: Batch, envelope: dict, profile: Profile, repo_path: str) -
     file_props = _emit_zoom(out, batch, by_file, repo_path)
     return OverlayPlan(
         scan_id=batch.scan_id,
-        method_props=_method_props(methods, envelope, by_method),
+        method_props=_method_props(methods, envelope, by_method, reader.aliases()),
         call_props=call_props,
         file_props=file_props,
         entry_props=entry_props,

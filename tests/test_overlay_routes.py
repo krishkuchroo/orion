@@ -373,6 +373,47 @@ def test_a_flow_takes_the_guard_of_its_functions_route(express_repo):
     assert [r["guarded"] for r in plan.flow_props] == ["true"]
 
 
+# ─────────────────────────────── aliases ───────────────────────────────
+def _aliases(plan):
+    return {r["full_name"]: r["alias"] for r in plan.method_props if r.get("alias") is not None}
+
+
+def test_a_lambda_takes_the_name_of_the_property_it_is_assigned_to(express_repo):
+    e = Env()
+    one = _property(e, "a.js", "update", 5, "a.js::A:<lambda>0")
+    two = _property(e, "b.js", "update", 5, "b.js::B:<lambda>0", prefix="module.exports")
+    e.method(one + ":<lambda>1", "<lambda>1", "a.js", 5, entry=False)       # inside the first, on its line
+    e.method("a.js::A:<lambda>2", "<lambda>2", "a.js", 9, entry=False)      # assigned to nothing
+    plan = _plan(e, express_repo)
+    assert _aliases(plan) == {one: "update", two: "update"}     # a name, not an identity: two may share it
+
+
+@pytest.mark.parametrize("code", [
+    "this.show = function show(req, res) { }",      # it has a name of its own; the lambda here is another one
+    "this.show = wrap((req, res) => { })", "this.show = other", "const show = (req, res) => { }"])
+def test_no_alias_when_the_lambda_is_not_what_is_assigned(express_repo, code):
+    e = Env()
+    e.method("a.js::A:<lambda>0", "<lambda>0", "a.js", 5, entry=False)
+    _assign(e, code, "a.js", 5)
+    assert _aliases(_plan(e, express_repo)) == {}
+
+
+def test_no_alias_when_two_readings_compete(express_repo):
+    e = Env()
+    _property(e, "a.js", "show", 5, "a.js::A:<lambda>0")
+    _assign(e, "this.index = (req, res) => { }", "a.js", 5)                 # two names, one function in sight
+    _property(e, "b.js", "show", 5, "b.js::B:<lambda>0")
+    e.method("b.js::B:<lambda>1", "<lambda>1", "b.js", 5, entry=False)      # one name, two functions
+    assert _aliases(_plan(e, express_repo)) == {}
+
+
+def test_a_function_joern_names_gets_no_alias(express_repo):
+    e = Env()
+    e.method("users.js::show", "show", "users.js", 3)
+    _assign(e, "exports.show = (req, res) => { }", "users.js", 3)
+    assert _aliases(_plan(e, express_repo)) == {}
+
+
 # ─────────────────────────────── measured on the fixtures ───────────────────────────────
 def _measure(repo, cpg, work):
     from orion.graph import stream_build

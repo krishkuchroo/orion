@@ -3,6 +3,7 @@ has a complete overlay: set ORION_TEST_SCAN_ID to name one, else the newest is u
 from __future__ import annotations
 
 import os
+import re
 
 import pytest
 
@@ -57,6 +58,25 @@ def test_functions(ctx):
     own = next(r["function"] for r in called if r["external"] is False)
     assert any(r["in_function"] == "app/routes/index.js::program:index"
                for r in ok(ctx, "callers", function=own, limit=1000)["rows"])
+
+
+def test_a_handler_assigned_to_a_property_goes_by_that_name(ctx):
+    rows = ok(ctx, "find_function", name="validateLogin")["rows"]
+    assert [(r["name"], r["function"]) for r in rows] == [
+        ("validateLogin", "app/data/user-dao.js::program:UserDAO:<lambda>4")]
+    ok(ctx, "callers", function="validateLogin")
+    source = ok(ctx, "read_function", function="validateLogin")
+    assert source["lines"].lstrip().startswith("this.validateLogin = (")
+    # Every alias is what the source says: the first line of the function assigns it to that property.
+    query = ("MATCH (m:CpgMethod {scan_id:$scan_id}) WHERE m.alias IS NOT NULL "
+             "RETURN m.full_name AS function, m.alias AS alias")
+    aliased = ctx.db.run_cypher(ctx.scan_id, query, limit=1000)["rows"]
+    assert aliased
+    for r in aliased:
+        first = ok(ctx, "read_function", function=r["function"])["lines"].split("\n")[0]
+        assert re.search(rf"\.{re.escape(r['alias'])}\s*=", first), (r, first)
+    # Two files each have an `updateBenefits`, so the short name settles nothing.
+    assert "matches 2 functions" in tools.call(ctx, "callers", {"function": "updateBenefits"})["error"]
 
 
 def test_entry_points(ctx):
