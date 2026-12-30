@@ -248,6 +248,10 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
         build_kwargs = {"profile": lm_profile} if lm_profile is not None else {}
         if lm_profile is not None:
             on_event(_event("build", "start", detail=f"lm sink profile {lm_profile.name} applied to the build"))
+        # ---- incremental ----
+        if getattr(args, "incremental", False):
+            build_kwargs["incremental"] = True
+        # ---- end incremental ----
         graph_build.build(args.repo, args.language, on_event,
                           stream=args.stream, queue_size=args.queue_size,
                           on_batch=_index_semantic, **build_kwargs)
@@ -550,6 +554,12 @@ def _build_parser() -> argparse.ArgumentParser:
                       help="engine=agent: how many unguarded entry points to investigate (default 20)")
     # ---- end agent scan engine ----
 
+    # ---- incremental ----
+    scan.add_argument("--incremental", action="store_true",
+                      help="parse only the files that changed since the last build of this repo (per-file "
+                           "segment cache in ~/.cache/orion/segments); off by default. No language has "
+                           "passed the parity test yet, so today every build still parses the whole repo")
+    # ---- end incremental ----
     scan.add_argument("--run-dir", dest="run_dir", metavar="DIR",
                       help="write this run's progress.jsonl / run.json / verdicts.json into DIR "
                            "(default: .orion/runs/<scan_id>/<timestamp>)")
@@ -616,6 +626,26 @@ def _build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--json", dest="as_json", action="store_true",
                      help="print the saved turn (answer, steps, citations) as JSON instead of the answer")
     # ---- end ask --------------------------------------------------------------------------------
+    # ---- review ---------------------------------------------------------------------------------
+    rev = sub.add_parser("review", help="report what a change did to a repo's security picture "
+                                        "(exit 3 when a --fail-on change is found)")
+    rev.add_argument("--base", required=True, metavar="REF", help="the commit to compare against")
+    rev.add_argument("--head", required=True, metavar="REF", help="the commit under review")
+    rev.add_argument("--repo", default=".", metavar="PATH", help="the git repo (default: the current directory)")
+    rev.add_argument("--out", metavar="DIR", help="where review.json, report.md and review.sarif go "
+                                                  "(default: <repo>/.orion/reviews/<id>/)")
+    rev.add_argument("--sarif", metavar="FILE", help="also write the SARIF report to FILE")
+    rev.add_argument("--md", metavar="FILE", help="also write the Markdown report to FILE")
+    rev.add_argument("--fail-on", dest="fail_on", default="", metavar="KIND[,KIND...]",
+                     help="exit 3 when a change of one of these kinds is found (default: only report)")
+    rev.add_argument("--no-model", dest="no_model", action="store_true",
+                     help="never open a model: the report is the comparison alone")
+    rev.add_argument("--no-incremental", dest="no_incremental", action="store_true",
+                     help="parse every file of both commits instead of only the changed ones (today that is "
+                          "what happens anyway: per-file parsing is switched off for every language)")
+    rev.add_argument("--keep-scans", dest="keep_scans", action="store_true",
+                     help="leave the two scans in Neo4j when done")
+    # ---- end review -----------------------------------------------------------------------------
     return parser
 
 
@@ -649,7 +679,82 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "ask":
         return _run_ask(args)
     # ---- end ask ----
+    # ---- review ----
+    if args.cmd == "review":
+        return _run_review(args)
+    # ---- end review ----
     return 0
+
+
+# ---- review -------------------------------------------------------------------------------------
+def _review_model(args: argparse.Namespace):
+    """A function that opens the configured model, or None when there is none to use. Nothing is loaded here:
+    `review` opens it after the builds, so Joern and the model are never in memory together."""
+    if args.no_model:
+        return None
+    from .agent import config as llm_config, models
+    try:
+        cfg = llm_config.load_config()
+    except Exception as exc:  # noqa: BLE001 -- a broken model configuration costs only the explanations
+        print(f"orion review: no explanations, the model configuration did not load: {exc}", file=sys.stderr)
+        return None
+    if cfg.provider == "local":
+        if not (cfg.path and Path(cfg.path).is_dir()):
+            return None                                     # no model on disk: the deterministic report alone
+    elif not (cfg.base_url and cfg.model):
+        return None
+
+    def opener():
+        return models.open_model(cfg, args.repo)
+    opener.remote = llm_config.is_remote(cfg)
+    opener.name = cfg.model if cfg.provider != "local" else Path(cfg.path).name
+    return opener
+
+
+def _run_review(args: argparse.Namespace) -> int:
+    """`orion review`. Exit codes: 0 done and nothing gating, 3 a --fail-on change exists, 1 a build or tool
+    failure, 2 a usage error."""
+    from .review import diff as review_diff, render, run as review_run
+    fail_on = [k.strip() for k in args.fail_on.split(",") if k.strip()]
+    unknown = [k for k in fail_on if k not in review_diff.KINDS]
+    if unknown:
+        print(f"orion review: unknown --fail-on kind {', '.join(unknown)}; the kinds are: "
+              f"{', '.join(review_diff.KINDS)}", file=sys.stderr)
+        return 2
+    if not Path(args.repo).is_dir():
+        print(f"orion review: repo path not found or not a directory: {args.repo}", file=sys.stderr)
+        return 2
+
+    def on_event(evt: dict) -> None:
+        if evt.get("event") != "timing":
+            print(f"[{evt.get('phase')}] {evt.get('event')}: {evt.get('detail')}", file=sys.stderr)
+
+    try:
+        out = review_run.review(args.repo, args.base, args.head, on_event=on_event, out_dir=args.out,
+                                model=_review_model(args), incremental=not args.no_incremental,
+                                keep_scans=args.keep_scans)
+    except review_run.UsageError as exc:
+        print(f"orion review: {exc}", file=sys.stderr)
+        return 2
+    except review_run.ReviewFailed as exc:
+        print(f"orion review: failed: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:  # noqa: BLE001 -- never a traceback that could be skimmed past as a pass
+        print(f"orion review: failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    folder = Path(out["out_dir"])
+    print((folder / "report.md").read_text(), end="")
+    for extra, name in ((args.md, "report.md"), (args.sarif, "review.sarif")):
+        if extra:
+            Path(extra).parent.mkdir(parents=True, exist_ok=True)
+            Path(extra).write_text((folder / name).read_text())
+    print(f"reports: {folder}", file=sys.stderr)
+    gating = [c for c in out["changes"] if c["kind"] in fail_on]
+    if gating:
+        print(f"orion review: {len(gating)} change(s) of a --fail-on kind", file=sys.stderr)
+        return 3
+    return 0
+# ---- end review ---------------------------------------------------------------------------------
 
 
 def _run_model_pull(args: argparse.Namespace) -> int:

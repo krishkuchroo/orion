@@ -47,6 +47,15 @@ Spec: `docs/superpowers/specs/2026-12-30-new-day-design.md`. Plans:
   `code_block`); API keys come from the environment only and are never logged or written to a run
   folder; macOS and Linux only.
 
+**PR review (plan 4, branch `new-day-review`).** `orion review --base REF --head REF` builds both commits in
+temporary worktrees and compares the overlays (`orion/review/`); exit 0 / 3 (`--fail-on` kind found) / 1 (build
+or tool failure, no report written) / 2 (usage). `orion scan --incremental` and the review can parse only changed
+files through a per-file segment cache (`orion/graph/cache.py`, `incremental.py`, `~/.cache/orion/segments`),
+but per-file parsing is OFF for every language: `tests/test_incremental_parity.py` (slow, Joern) failed for
+`jssrc` and `pythonsrc` on 2026-12-30 (Joern resolves calls and types across files), so
+`incremental.PER_FILE_FRONTENDS` is empty and every build parses the whole repo. Do not add a language to it
+unless that test passes with no xfail for it: see `docs/notes/incremental-parity-2026-12-30.md`. CI files (`Dockerfile`, `action.yml`, `docs/ci/`) are untested.
+
 ## Open-weight study (branch `eval/open-weight-study`, started 2026-09-17)
 
 Design of record: `docs/superpowers/specs/2026-09-17-open-weight-eval-design.md`; implementation plan:

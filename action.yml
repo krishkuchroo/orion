@@ -1,0 +1,65 @@
+name: Orion review
+description: >
+  Report what a pull request did to a repository's security picture: new entry points, entry points that lost
+  their guard, new flows from input to a dangerous call, removed sanitizers, new sinks. Needs a Neo4j 5
+  service container and a full-history checkout (fetch-depth: 0).
+inputs:
+  base:
+    description: The commit to compare against (the pull request's base).
+    required: true
+  head:
+    description: The commit under review (the pull request's head).
+    required: true
+  fail-on:
+    description: >
+      Comma-separated change kinds that fail the job (exit code 3): unguarded_entry_point, removed_guard,
+      removed_sanitizer, new_flow, new_entry_point, new_sink. Empty (the default) only reports.
+    required: false
+    default: ""
+  llm-base-url:
+    description: >
+      Optional OpenAI-compatible endpoint that writes a short explanation for the ten most severe changes.
+      Code snippets from the repository are sent to it. Its key is read from the ORION_LLM_API_KEY
+      environment variable, which the workflow sets from a secret.
+    required: false
+    default: ""
+  llm-model:
+    description: The model name at llm-base-url.
+    required: false
+    default: ""
+outputs:
+  report:
+    description: Path of the Markdown report, relative to the workspace.
+    value: .orion/review/report.md
+  sarif:
+    description: Path of the SARIF report, relative to the workspace.
+    value: .orion/review/review.sarif
+runs:
+  using: composite
+  steps:
+    - name: Build the Orion image
+      shell: bash
+      run: docker build -t orion-review "$GITHUB_ACTION_PATH"
+    - name: Review
+      shell: bash
+      # Inputs arrive as environment variables, never pasted into the script.
+      env:
+        ORION_BASE: ${{ inputs.base }}
+        ORION_HEAD: ${{ inputs.head }}
+        ORION_FAIL_ON: ${{ inputs.fail-on }}
+        ORION_LLM_BASE_URL: ${{ inputs.llm-base-url }}
+        ORION_LLM_MODEL: ${{ inputs.llm-model }}
+      run: |
+        mkdir -p "$HOME/.cache/orion"
+        model_args=(--no-model)
+        model_env=()
+        if [ -n "$ORION_LLM_BASE_URL" ] && [ -n "$ORION_LLM_MODEL" ]; then
+          model_args=()
+          model_env=(-e ORION_LLM_PROVIDER=openai -e ORION_LLM_BASE_URL -e ORION_LLM_MODEL -e ORION_LLM_API_KEY)
+        fi
+        docker run --rm --network host \
+          -v "$GITHUB_WORKSPACE:/repo" -v "$HOME/.cache/orion:/root/.cache/orion" \
+          -e NEO4J_URI="${NEO4J_URI:-bolt://localhost:7687}" -e NEO4J_USER -e NEO4J_PASSWORD \
+          -e ORION_REPO_ID="$GITHUB_REPOSITORY" "${model_env[@]}" \
+          orion-review review --repo /repo --base "$ORION_BASE" --head "$ORION_HEAD" \
+          --out /repo/.orion/review --fail-on "$ORION_FAIL_ON" "${model_args[@]}"

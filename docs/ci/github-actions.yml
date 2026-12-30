@@ -1,0 +1,67 @@
+# Example workflow: Orion review on every pull request.
+# Copy it to .github/workflows/orion-review.yml in the repository you want reviewed. It is kept here, outside
+# .github/workflows/, so that it does not run on the Orion repository itself.
+#
+# NOT YET RUN ON GITHUB: see docs/ci/README.md.
+name: Orion review
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write      # upload the SARIF report
+  pull-requests: write        # post the report as a comment
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    services:
+      neo4j:
+        image: neo4j:5.26-community
+        env:
+          NEO4J_AUTH: neo4j/orion_ci_password
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p orion_ci_password 'RETURN 1'"
+          --health-interval 10s --health-timeout 10s --health-retries 12
+    env:
+      NEO4J_URI: bolt://localhost:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: orion_ci_password      # a throwaway database that lives for this job only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                      # the review needs the base commit, not only the head
+
+      # The per-file cache: what Joern made of each file. A later run parses only the files that changed.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/orion
+          key: orion-${{ github.event.pull_request.base.sha }}
+          restore-keys: orion-
+
+      - name: Orion review
+        id: orion
+        uses: krishkuchroo/orion@new-day
+        with:
+          base: ${{ github.event.pull_request.base.sha }}
+          head: ${{ github.event.pull_request.head.sha }}
+          fail-on: unguarded_entry_point,removed_guard
+          # Optional explanations. Code snippets are sent to this endpoint. Leave both out for none.
+          # llm-base-url: https://api.example.com/v1
+          # llm-model: some-model
+        # env:
+        #   ORION_LLM_API_KEY: ${{ secrets.ORION_LLM_API_KEY }}
+
+      - name: Upload SARIF
+        if: always() && hashFiles('.orion/review/review.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: .orion/review/review.sarif
+
+      - name: Comment on the pull request
+        if: always() && hashFiles('.orion/review/report.md') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --body-file .orion/review/report.md
