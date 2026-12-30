@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Findings - Orion (mockup)</title>
+<link rel="stylesheet" href="mock.css">
+<script>
+  // Mockup only: ?theme=dark or ?theme=light forces a theme; otherwise the system setting is followed.
+  var t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.theme = t;
+</script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <a class="brand" href="index.html">Orion</a>
+    <div class="repo"><span class="repo-name">apiserver</span><span class="repo-meta">@ b04d089 &middot; Go &middot; scanned 20 Sep 2026</span></div>
+    <div class="topbar-right">
+      <a class="model-badge" href="settings.html" title="qwen3.5-4b-4bit-local"><span>Local: qwen3.5-4b-4bit-local</span></a>
+      <a class="btn primary" href="connect.html">Scan a repo</a>
+    </div>
+  </header>
+  <nav class="sidebar" aria-label="Sections">
+    <div class="sidebar-inner">
+      <ul class="nav"><li><a href="findings.html" aria-current="page">Findings</a></li><li><a href="ask.html">Ask</a></li><li><a href="graph.html">Graph</a></li><li><a href="review.html">Review</a></li><li><a href="settings.html">Settings</a></li></ul>
+      <div class="nav-sep"></div>
+      <ul class="nav"><li><a href="connect.html">All runs</a></li></ul>
+    </div>
+  </nav>
+  <main class="main">
+    <div class="page">
+
+      <div class="page-head">
+        <div><h1>Findings</h1><p class="lede">What the scan reported, most serious first. Each one was checked by a separate verifier.</p></div>
+        <a class="btn" href="ask.html">Ask about this repo</a>
+      </div>
+      <div class="card counts" aria-label="Findings by verdict">
+        <span class="count"><b>8</b> findings</span>
+        <span class="count CONFIRM"><b>5</b> confirmed</span>
+        <span class="count INCONCLUSIVE"><b>0</b> unclear</span>
+        <span class="count"><b>3</b> rejected</span>
+        <span class="count ERROR"><b>0</b> check failed</span>
+      </div>
+      <ol class="card rows">
+        <li><a class="row" href="finding.html">
+          <span><span class="verdict CONFIRM">Confirmed</span></span>
+          <span>
+            <span class="row-title clamp-2">TLS client config for the egress selector sets no minimum version</span>
+            <span class="row-meta"><span class="chip">pkg/server/egressselector/egress_selector.go:300</span></span>
+            <span class="row-why clamp-1">tls.Config has Certificates, RootCAs and ServerName but no MinVersion, unlike secure_serving.go:46.</span>
+          </span>
+        </a></li>
+        <li><a class="row" href="finding.html">
+          <span><span class="verdict CONFIRM">Confirmed</span></span>
+          <span>
+            <span class="row-title clamp-2">Bearer tokens are compared without a constant-time check</span>
+            <span class="row-meta"><span class="chip">pkg/authentication/token/tokenfile/tokenfile.go:93</span></span>
+            <span class="row-why clamp-1">No use of crypto/subtle.ConstantTimeCompare anywhere in the repo; tokens are looked up by map key.</span>
+          </span>
+        </a></li>
+        <li><a class="row" href="finding.html">
+          <span><span class="verdict CONFIRM">Confirmed</span></span>
+          <span>
+            <span class="row-title clamp-2">Dependency go-flowrate is pinned to a 2014 commit with no releases</span>
+            <span class="row-meta"><span class="chip">go.mod:189</span></span>
+            <span class="row-why clamp-1">github.com/mxk/go-flowrate at v0.0.0-20140419014527; used by pkg/util/proxy/streamtranslator.go:26.</span>
+          </span>
+        </a></li>
+        <li><a class="row" href="finding.html">
+          <span><span class="verdict CONFIRM">Confirmed</span></span>
+          <span>
+            <span class="row-title clamp-2">Dependency goautoneg is pinned to a 2019 commit</span>
+            <span class="row-meta"><span class="chip">go.mod:44</span></span>
+            <span class="row-why clamp-1">github.com/munnerz/goautoneg has had no tagged release; it parses the Accept header of every request.</span>
+          </span>
+        </a></li>
+        <li><a class="row" href="finding.html">
+          <span><span class="verdict CONFIRM">Confirmed</span></span>
+          <span>
+            <span class="row-title clamp-2">Two more dependencies are pinned to multi-year-old commits</span>
+            <span class="row-meta"><span class="chip">go.mod:200</span></span>
+            <span class="row-why clamp-1">github.com/xiang90/probing and one other have no tagged releases.</span>
+          </span>
+        </a></li>
+        <li><a class="row" href="finding.html">
+          <span><span class="verdict REJECT">Rejected</span></span>
+          <span>
+            <span class="row-title clamp-2">Insecure serving path skips authentication</span>
+            <span class="row-meta"><span class="chip">pkg/server/deprecated_insecure_serving.go:88</span></span>
+            <span class="row-why clamp-1">The verifier found it is never wired into a server in this module; it is dead configuration.</span>
+          </span>
+        </a></li>
+        <li><a class="row" href="finding.html">
+          <span><span class="verdict REJECT">Rejected</span></span>
+          <span>
+            <span class="row-title clamp-2">Unsafe delete of corrupt objects bypasses admission</span>
+            <span class="row-meta"><span class="chip">pkg/endpoints/handlers/delete.go</span></span>
+            <span class="row-why clamp-1">Gated by a feature flag and a dedicated authorization check; the verifier could not reach it without both.</span>
+          </span>
+        </a></li>
+        <li><a class="row" href="finding.html">
+          <span><span class="verdict REJECT">Rejected</span></span>
+          <span>
+            <span class="row-title clamp-2">CEL regex patterns are compiled from user input</span>
+            <span class="row-meta"><span class="chip">pkg/cel/library/regex.go:152</span></span>
+            <span class="row-why clamp-1">The cited lines were wrong (148, 172); Go's RE2 engine also has no catastrophic backtracking.</span>
+          </span>
+        </a></li>
+      </ol>
+
+    </div>
+    <p class="mock-note">Mockup. Add <code>?theme=dark</code> or <code>?theme=light</code> to the address to force a theme. <a href="index.html">All mockups</a></p>
+  </main>
+</div>
+</body>
+</html>

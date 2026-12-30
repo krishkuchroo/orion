@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings - Orion (mockup)</title>
+<link rel="stylesheet" href="mock.css">
+<script>
+  // Mockup only: ?theme=dark or ?theme=light forces a theme; otherwise the system setting is followed.
+  var t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.theme = t;
+</script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <a class="brand" href="index.html">Orion</a>
+    <div class="repo"><span class="repo-name">apiserver</span><span class="repo-meta">@ b04d089 &middot; Go &middot; scanned 20 Sep 2026</span></div>
+    <div class="topbar-right">
+      <a class="model-badge" href="settings.html" title="qwen3.5-4b-4bit-local"><span>Local: qwen3.5-4b-4bit-local</span></a>
+      <a class="btn primary" href="connect.html">Scan a repo</a>
+    </div>
+  </header>
+  <nav class="sidebar" aria-label="Sections">
+    <div class="sidebar-inner">
+      <ul class="nav"><li><a href="findings.html">Findings</a></li><li><a href="ask.html">Ask</a></li><li><a href="graph.html">Graph</a></li><li><a href="review.html">Review</a></li><li><a href="settings.html" aria-current="page">Settings</a></li></ul>
+      <div class="nav-sep"></div>
+      <ul class="nav"><li><a href="connect.html">All runs</a></li></ul>
+    </div>
+  </nav>
+  <main class="main">
+    <div class="page">
+
+      <div class="page-head"><div><h1>Settings</h1><p class="lede">Which model answers questions, and what Orion needs to run.</p></div></div>
+      <section class="card pad">
+        <h2>Model</h2>
+        <dl class="kv" style="margin-top:16px">
+          <dt>Active model</dt><dd><b>qwen3.5-4b-4bit-local</b></dd>
+          <dt>Where it runs</dt><dd><span class="tag ok">Local</span> On this machine. Code from the repo is not sent anywhere.</dd>
+          <dt>Path</dt><dd class="mono">~/.cache/orion/models/qwen3.5-4b-4bit-local</dd>
+          <dt>State</dt><dd>Not loaded. It loads on the first question.</dd>
+        </dl>
+      </section>
+      <section class="card pad" style="margin-top:16px">
+        <h2>Change the model</h2>
+        <p class="lede">Orion reads the model from the environment or from <code>~/.config/orion/orion.toml</code> when it starts. Set these and restart <code>orion ui</code>.</p>
+        <dl class="kv" style="margin-top:16px">
+          <dt><code>ORION_LLM_PATH</code></dt><dd>Folder of a local model.</dd>
+          <dt><code>ORION_LLM_BASE_URL</code></dt><dd>Address of an OpenAI-compatible server. Code from the repo is then sent to it.</dd>
+          <dt><code>ORION_LLM_MODEL</code></dt><dd>Model name on that server.</dd>
+          <dt><code>ORION_LLM_API_KEY</code></dt><dd>Read from the environment only. Orion never shows or stores it, and there is no field for it here.</dd>
+        </dl>
+      </section>
+      <section class="card pad" style="margin-top:16px">
+        <h2>What Orion needs</h2>
+        <ul class="rows" style="margin:8px -24px -24px">
+          <li><div class="row plain"><span><span class="row-title">Graph database (Neo4j)</span><span class="row-meta muted small wrap">bolt://localhost:7688: not reachable. Start it with <code>docker start orion-neo4j</code></span></span><span class="tag high">Not running</span></div></li>
+          <li><div class="row plain"><span><span class="row-title">Joern</span><span class="row-meta muted small">~/joern/joern-cli/joern-parse</span></span><span class="tag ok">Found</span></div></li>
+          <li><div class="row plain"><span><span class="row-title">Claude CLI</span><span class="row-meta muted small">~/.local/bin/claude</span></span><span class="tag ok">Found</span></div></li>
+        </ul>
+      </section>
+
+    </div>
+    <p class="mock-note">Mockup. Add <code>?theme=dark</code> or <code>?theme=light</code> to the address to force a theme. <a href="index.html">All mockups</a></p>
+  </main>
+</div>
+</body>
+</html>
