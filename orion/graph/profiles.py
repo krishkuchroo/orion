@@ -173,7 +173,7 @@ class RoleVocab:
 _EXPRESS_PACK = GuardPack(
     "express", "middleware",
     ("get", "post", "put", "delete", "patch", "all", "use"),
-    ("auth", "login", "admin", "permission", "jwt", "token", "session", "passport"),
+    ("auth", "login", "loggedin", "admin", "permission", "jwt", "token", "session", "passport"),
 )
 _FLASK_PACK = GuardPack(
     "flask", "decorator",

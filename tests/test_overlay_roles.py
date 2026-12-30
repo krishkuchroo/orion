@@ -1,0 +1,446 @@
+"""The overlay plan, levels 0 and 1: call roles, parameters, flow provenance, entry points, guards.
+
+No JVM, no Neo4j: every envelope is hand-built in the shape `joern_adapter.project_graphson` returns,
+and normalized by the real `normalize`. The JS and Python call texts are copied from the shapes Joern
+gives for NodeGoat and PyGoat.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+import sys
+
+import pytest
+
+from orion.graph import joern_adapter, overlay, profiles, schema
+
+SID = "s" * 40
+
+
+class Env:
+    """A small envelope builder. `call` ids count up from 1000 in the order written."""
+
+    def __init__(self):
+        self.nodes, self.edges, self.entries, self.sites, self.annotations = [], [], [], [], {}
+        self._id = 0
+        self._call = 1000
+
+    def method(self, full, name, path, line=1, end=None, entry=True):
+        self._id += 1
+        props = {"FULL_NAME": full, "NAME": name, "IS_EXTERNAL": False, "FILENAME": path, "LINE_NUMBER": line}
+        if end is not None:
+            props["LINE_NUMBER_END"] = end
+        self.nodes.append({"label": "METHOD", "id": self._id, "props": props})
+        if entry:
+            self.entries.append(full)
+        return full
+
+    def param(self, method_full, name, line=1):
+        self._id += 1
+        self.nodes.append({"label": "METHOD_PARAMETER_IN", "id": self._id, "props": {
+            "NAME": name, "INDEX": 1, "LINE_NUMBER": line, "CODE": name, "method_full_name": method_full}})
+        return self.nodes[-1]["props"]
+
+    def call(self, name, code, path="routes.js", line=1, refs=(), full="<unknownFullName>"):
+        """`refs` are (method full name, argument text) pairs: the call becomes a callback site."""
+        self._call += 1
+        self.nodes.append({"label": "CALL", "id": self._call, "props": {
+            "NAME": name, "CODE": code, "METHOD_FULL_NAME": full, "LINE_NUMBER": line,
+            "COLUMN_NUMBER": 1, "file_path": path}})
+        if refs:
+            self.sites.append({"call": self._call, "method_refs": [r for r, _ in refs],
+                               "arg_names": [a for _, a in refs]})
+        return self._call
+
+    def flow(self, out, in_, arg_index, provenance):
+        self.edges.append({"label": "FLOWS_TO", "out": out, "in": in_, "arg_index": arg_index,
+                           "provenance": provenance})
+
+    def build(self):
+        return {"nodes": self.nodes, "edges": self.edges, "entry_methods": sorted(self.entries),
+                "callback_sites": self.sites, "method_annotations": self.annotations}
+
+    def uid(self, call_id):
+        return joern_adapter.call_uid(SID, next(n["props"] for n in self.nodes if n["id"] == call_id))
+
+
+def _plan(env, repo, profile=profiles.EXPRESS):
+    envelope = env.build()
+    return overlay.build_plan(joern_adapter.normalize(envelope, SID), envelope, profile, str(repo))
+
+
+def _entry(plan, full):
+    uid = schema.synthesize_uid(SID, "ENTRYPOINT", full, 0, 0, "structural")
+    return next(e for e in plan.entry_props if e["uid"] == uid)
+
+
+def _guards(plan):
+    return [p for label, p in plan.nodes if label == "Guard"]
+
+
+@pytest.fixture
+def express_repo(tmp_path):
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": {"express": "4"}}))
+    return tmp_path
+
+
+@pytest.fixture
+def flask_repo(tmp_path):
+    (tmp_path / "requirements.txt").write_text("flask==3.0\n")
+    return tmp_path
+
+
+@pytest.fixture
+def django_repo(tmp_path):
+    (tmp_path / "requirements.txt").write_text("django==4.0\n")
+    return tmp_path
+
+
+@pytest.fixture
+def spring_repo(tmp_path):
+    (tmp_path / "pom.xml").write_text("<artifactId>spring-boot-starter-web</artifactId>")
+    return tmp_path
+
+
+def _express_env():
+    """Two callback sites with inline named functions, one of them guarded."""
+    e = Env()
+    e.method("a.js::isAuth", "isAuth", "a.js", 2, 4)
+    e.method("a.js::show", "show", "a.js", 6, 9)
+    e.method("a.js::open", "open", "a.js", 11)
+    e.param("a.js::show", "req", 6)
+    e.call("get", 'app.get("/x", isAuth, show)', "a.js", 20,
+           refs=[("a.js::isAuth", "isAuth"), ("a.js::show", "show")])
+    e.call("post", 'app.post("/open", open)', "a.js", 21, refs=[("a.js::open", "open")])
+    return e
+
+
+ENVELOPE = _express_env().build()
+BATCH = joern_adapter.normalize(ENVELOPE, SID)
+
+
+# ─────────────────────────────── classify_sink ───────────────────────────────
+def test_name_match_beats_text_match():
+    hints = {"code_exec": ("exec",), "log": ("log",)}
+    assert overlay.classify_sink("exec", "child.exec(cmd)", hints) == ("code_exec", "name")
+    assert overlay.classify_sink("execute", "db.execute(q)", hints) == ("code_exec", "text")
+    assert overlay.classify_sink("login", "login(user)", hints) == ("log", "text")
+    assert overlay.classify_sink("render", "res.render(v)", hints) is None
+
+
+def test_name_match_uses_the_last_segment_without_its_paren():
+    hints = {"path": ("os.path.join", "open("), "log": ("log",)}
+    assert overlay.classify_sink("JOIN", "x", hints) == ("path", "name")
+    assert overlay.classify_sink("open", "open(p)", hints) == ("path", "name")
+
+
+def test_highest_severity_wins_and_a_tie_goes_to_name():
+    # A more severe text match beats a less severe name match.
+    hints = {"log": ("log",), "code_exec": ("eval",)}
+    assert overlay.classify_sink("log", "log(eval(x))", hints) == ("code_exec", "text")
+    # sql and nosql are equally severe: the name match wins although the text match is listed first.
+    hints = {"sql": ("query",), "nosql": ("find",)}
+    assert overlay.classify_sink("find", "find(query)", hints) == ("nosql", "name")
+
+
+def test_a_hint_with_an_empty_last_segment_matches_no_name():
+    assert overlay.classify_sink("", "x", {"path": ("validator.",)}) is None
+
+
+# ─────────────────────────────── levels 0 and 1 ───────────────────────────────
+def test_call_roles(tmp_path):
+    e = Env()
+    src = e.call("exec", "child.exec(cmd)", line=1)
+    mid = e.call("parseInt", "parseInt(x)", line=2)
+    other = e.call("frob", "frob(x)", line=3)
+    e.flow(src, src, 1, "inferred")
+    e.flow(src, mid, 1, "proven")
+    rows = {r["uid"]: r for r in _plan(e, tmp_path).call_props}
+    assert rows[e.uid(src)] == {"uid": e.uid(src), "is_source": True, "sink_category": "code_exec",
+                                "sink_match": "name", "is_sanitizer": False}
+    assert rows[e.uid(mid)]["is_source"] is False and rows[e.uid(mid)]["is_sanitizer"] is True
+    assert rows[e.uid(other)] == {"uid": e.uid(other), "is_source": False, "sink_category": None,
+                                  "sink_match": None, "is_sanitizer": False}
+
+
+def test_sanitizer_is_a_name_match_only(tmp_path):
+    e = Env()
+    inside = e.call("frob", "frob(escape(x))")
+    assert {r["uid"]: r["is_sanitizer"] for r in _plan(e, tmp_path).call_props} == {e.uid(inside): False}
+
+
+def test_method_props_carry_the_end_line():
+    plan = overlay.build_plan(BATCH, ENVELOPE, profiles.GENERIC, "/nonexistent")
+    assert plan.method_props == [
+        {"full_name": "a.js::isAuth", "line_end": 4}, {"full_name": "a.js::open", "line_end": None},
+        {"full_name": "a.js::show", "line_end": 9}]
+    assert plan.scan_id == SID and plan.file_props == [] and plan.flow_props == []
+
+
+def test_has_param_edges(tmp_path):
+    e = Env()
+    e.method("a.js::h", "h", "a.js")
+    e.method("b.js::h", "h", "b.js")
+    pa, pb = e.param("a.js::h", "req"), e.param("b.js::h", "req")
+    orphan = e.param("gone.js::h", "req")
+    edges = [x for x in _plan(e, tmp_path).edges if x[0] == "HAS_PARAM"]
+    assert sorted(edges, key=str) == sorted((
+        ("HAS_PARAM", "CpgMethod", {"full_name": full, "scan_id": SID},
+         "CpgParameter", {"uid": joern_adapter.param_uid(SID, p), "scan_id": SID}, {"scan_id": SID})
+        for full, p in (("a.js::h", pa), ("b.js::h", pb))), key=str)
+    assert joern_adapter.param_uid(SID, orphan) not in str(edges)
+
+
+def test_flow_provenance_is_copied_for_every_flows_to_edge(tmp_path):
+    e = Env()
+    a, b = e.call("a", "a()", line=1), e.call("b", "b(x)", line=2)
+    e.flow(a, b, 1, "proven")
+    e.flow(a, b, 2, "inferred")
+    e.flow(b, b, None, "inferred")
+    rows = _plan(e, tmp_path).flows_to_props
+    ua, ub = e.uid(a), e.uid(b)
+    assert sorted(rows, key=str) == sorted([
+        {"src": ua, "dst": ub, "arg_index": 1, "provenance": "proven"},
+        {"src": ua, "dst": ub, "arg_index": 2, "provenance": "inferred"},
+        {"src": ub, "dst": ub, "arg_index": None, "provenance": "inferred"}], key=str)
+
+
+# ─────────────────────────────── guards: callback sites ───────────────────────────────
+def test_no_pack_means_guards_unknown(tmp_path):
+    plan = overlay.build_plan(BATCH, ENVELOPE, profiles.GENERIC, str(tmp_path))
+    assert {e["guarded"] for e in plan.entry_props} == {"unknown"}
+    assert not [n for n in plan.nodes if n[0] == "Guard"]
+
+
+def test_callback_site_guard(express_repo):
+    plan = _plan(_express_env(), express_repo)
+    show, open_ = _entry(plan, "a.js::show"), _entry(plan, "a.js::open")
+    assert show == {"uid": show["uid"], "http_method": "GET", "route": "/x", "guarded": "true"}
+    assert open_ == {"uid": open_["uid"], "http_method": "POST", "route": "/open", "guarded": "false"}
+    assert _entry(plan, "a.js::isAuth")["guarded"] == "unknown"
+    uid = schema.synthesize_uid(SID, "GUARD", "a.js", 20, 0, "isAuth")
+    assert plan.nodes == [("Guard", {"uid": uid, "kind": "middleware", "name": "isAuth",
+                                     "file_path": "a.js", "line": 20, "scan_id": SID})]
+    assert [x for x in plan.edges if x[0] == "GUARDS"] == [
+        ("GUARDS", "Guard", {"uid": uid, "scan_id": SID},
+         "EntryPoint", {"uid": show["uid"], "scan_id": SID}, {"scan_id": SID})]
+
+
+def test_named_guard_before_an_inline_handler_is_seen(express_repo):
+    """Only the inline function is a METHOD_REF, so the guard is visible in the call text alone."""
+    e = Env()
+    e.method("a.js::show", "show", "a.js")
+    e.call("get", 'app.get("/x", isLoggedIn, function show(req, res) {\n  // don\'t, (ever\n  res.send("login");\n})',
+           refs=[("a.js::show", "show")])
+    plan = _plan(e, express_repo)
+    assert _entry(plan, "a.js::show")["guarded"] == "true"
+    assert [g["name"] for g in _guards(plan)] == ["isLoggedIn"]
+
+
+def test_inline_guard_before_a_named_handler_is_not_taken_for_the_handler(express_repo):
+    e = Env()
+    e.method("a.js::requireAuth", "requireAuth", "a.js")
+    e.method("a.js::show", "show", "a.js")
+    e.call("get", 'app.get("/x", function requireAuth(q, r, n) { n(); }, ctl.show)',
+           refs=[("a.js::requireAuth", "requireAuth")])
+    plan = _plan(e, express_repo)
+    assert _entry(plan, "a.js::show")["guarded"] == "true"
+    assert _entry(plan, "a.js::requireAuth")["guarded"] == "unknown"
+    assert [g["name"] for g in _guards(plan)] == ["requireAuth"]
+
+
+def test_cut_off_call_text_never_says_unguarded(express_repo):
+    """Joern's JS frontend cuts long call text at about 1000 characters."""
+    e = Env()
+    e.method("a.js::show", "show", "a.js")
+    e.call("get", 'app.get("/x", isLoggedIn, function show(req, res) { const afterTax = par...',
+           refs=[("a.js::show", "show")])
+    row = _entry(_plan(e, express_repo), "a.js::show")
+    assert (row["guarded"], row["route"]) == ("unknown", None)
+
+
+# ─────────────────────────────── guards: named middleware ───────────────────────────────
+def test_express_routes_with_named_middleware(express_repo):
+    e = Env()
+    for name in ("displayWelcomePage", "displayLoginPage", "prepareUserData"):
+        e.method(f"app/routes/session.js::program:SessionHandler:{name}", name, "app/routes/session.js")
+    e.call("get", 'app.get("/dashboard", isLoggedIn, sessionHandler.displayWelcomePage)',
+           "app/routes/index.js", 44)
+    e.call("get", 'app.get("/login", sessionHandler.displayLoginPage)', "app/routes/index.js", 33)
+    plan = _plan(e, express_repo)
+    pre = "app/routes/session.js::program:SessionHandler:"
+    guarded, plain, lost = (_entry(plan, pre + n) for n in
+                            ("displayWelcomePage", "displayLoginPage", "prepareUserData"))
+    assert (guarded["guarded"], guarded["route"], guarded["http_method"]) == ("true", "/dashboard", "GET")
+    # "/login" holds a guard word, but a route path is not a guard.
+    assert (plain["guarded"], plain["route"], plain["http_method"]) == ("false", "/login", "GET")
+    assert (lost["guarded"], lost["route"], lost["http_method"]) == ("unknown", None, None)
+    uid = schema.synthesize_uid(SID, "GUARD", "app/routes/index.js", 44, 0, "isLoggedIn")
+    assert [g["uid"] for g in _guards(plan)] == [uid]
+    assert [(x[2]["uid"], x[4]["uid"]) for x in plan.edges if x[0] == "GUARDS"] == [(uid, guarded["uid"])]
+
+
+def test_handler_needs_a_unique_name(express_repo):
+    e = Env()
+    e.method("a.js::show", "show", "a.js")
+    e.method("b.js::show", "show", "b.js")
+    e.call("get", 'app.get("/far", ctl.show)', "routes.js", 1)
+    assert {x["guarded"] for x in _plan(e, express_repo).entry_props} == {"unknown"}
+    e.call("get", 'app.get("/near", show)', "b.js", 2)       # same file makes it unique
+    plan = _plan(e, express_repo)
+    assert _entry(plan, "a.js::show")["guarded"] == "unknown"
+    assert (_entry(plan, "b.js::show")["guarded"], _entry(plan, "b.js::show")["route"]) == ("false", "/near")
+
+
+@pytest.mark.parametrize("name, code, want", [
+    ("use", "app.use(jwtCheck, show)", ("true", None, None, ["jwtCheck"])),
+    ("all", "app.all('/x', show)", ("false", "/x", None, [])),
+    ("get", "router.route('/x').get(isAdmin, show)", ("true", "/x", "GET", ["isAdmin"])),
+    ("get", "app.get('/x', [isAuth, load], show)", ("true", "/x", "GET", ["isAuth"])),
+    ("get", "app.get('/x', passport.authenticate('jwt', { session: false }), show)",
+     ("true", "/x", "GET", ["passport.authenticate('jwt', { session: false })"])),
+    ("get", "app.get(`/x/${ids[`a)`]}`, isAuth, show)", ("true", "/x/${ids[`a)`]}", "GET", ["isAuth"])),
+    ("get", r"app.get(/^\/login\/(\d+),/, show)", ("false", None, "GET", [])),
+    ("get", "app.get('/x', wrap(show))", ("unknown", None, None, [])),
+    ("get", "app.get('/x', isAuth, show", ("unknown", None, None, [])),
+    ("get", "cache.get(sessionKey, show)", ("unknown", None, None, [])),
+    ("get", "needle.get('http://h/x', { token: t }, show)", ("unknown", None, None, [])),
+    ("get", "app.get('/x')", ("unknown", None, None, [])),
+    ("get", "app.get(" + "`${" * 5000 + "}`" * 5000 + ", show)", ("unknown", None, None, [])),
+])
+def test_middleware_call_shapes(express_repo, name, code, want):
+    e = Env()
+    e.method("a.js::show", "show", "a.js")
+    e.call(name, code)
+    plan = _plan(e, express_repo)
+    row = _entry(plan, "a.js::show")
+    assert (row["guarded"], row["route"], row["http_method"], [g["name"] for g in _guards(plan)]) == want
+
+
+def test_a_typed_express_call_needs_no_path_literal(express_repo):
+    e = Env()
+    e.method("a.js::show", "show", "a.js")
+    e.call("get", "router.get(routes.login, show)", full="express:Router:<returnValue>:get")
+    row = _entry(_plan(e, express_repo), "a.js::show")
+    assert (row["guarded"], row["route"], row["http_method"]) == ("false", None, "GET")
+
+
+def test_one_guarded_route_is_enough(express_repo):
+    """NodeGoat serves one handler at "/" (no guard) and at "/dashboard" (guarded)."""
+    e = Env()
+    e.method("s.js::welcome", "welcome", "s.js")
+    e.call("get", 'app.get("/dashboard", isLoggedIn, s.welcome)', line=44)
+    e.call("get", 'app.get("/", s.welcome)', line=30)
+    row = _entry(_plan(e, express_repo), "s.js::welcome")
+    assert (row["guarded"], row["route"]) == ("true", "/")
+
+
+# ─────────────────────────────── guards: decorators ───────────────────────────────
+def _decorated(e, path, name, line, decorators, entry=True):
+    """What Joern's Python frontend emits for a decorated function at `line`: one call per decorator,
+    from the inside out, then `name = <outermost call>` on the function's own line. A decorator that is
+    itself a call (`@app.route("/x")`) is a named call, and applying it is a call with no name."""
+    full = e.method(f"{path}:<module>.{name}", name, path, line, entry=entry)
+    text = f"def {name}(...)"
+    for back, deco in enumerate(reversed(decorators), 1):
+        inner, text = text, f"{deco}({text})"
+        refs = [(full, inner)] if back == 1 else ()
+        if "(" in deco:
+            e.call(deco.split("(")[0].rsplit(".", 1)[-1], deco, path, line - back)
+            e.call("", text, path, line - back, refs)
+        else:
+            e.call(deco.rsplit(".", 1)[-1], text, path, line - back, refs)
+    e.call("<operator>.assignment", f"{name} = {text}", path, line, full="<operator>.assignment")
+    return full
+
+
+def test_flask_decorators(flask_repo):
+    e = Env()
+    guarded = _decorated(e, "app.py", "dash", 12, ["app.route('/dash')", "login_required"])
+    plain = _decorated(e, "app.py", "login", 22, ["app.route('/login', methods = ['POST'])"])
+    verb = _decorated(e, "app.py", "api", 32, ["bp.get('/api')", "roles_required('admin')"])
+    # Flask registers what is BELOW the route decorator, so a guard above it protects nothing.
+    above = _decorated(e, "app.py", "oops", 42, ["login_required", "app.route('/oops')"])
+    lost = _decorated(e, "app.py", "helper", 52, ["login_required"])
+    plan = _plan(e, flask_repo, profiles.GENERIC)
+    got = {f: tuple(_entry(plan, f)[k] for k in ("guarded", "route", "http_method"))
+           for f in (guarded, plain, verb, above, lost)}
+    assert got == {guarded: ("true", "/dash", None), plain: ("false", "/login", None),
+                   verb: ("true", "/api", "GET"), above: ("false", "/oops", None),
+                   lost: ("unknown", None, None)}
+    assert sorted((g["name"], g["line"], g["kind"], g["file_path"]) for g in _guards(plan)) == [
+        ("login_required", 11, "decorator", "app.py"), ("roles_required", 31, "decorator", "app.py")]
+
+
+def test_django_paths(django_repo):
+    e = Env()
+    profile = _decorated(e, "v.py", "profile_view", 69, ["login_required"])
+    index = e.method("v.py:<module>.index", "index", "v.py", 12)
+    wrapped = e.method("v.py:<module>.wrapped", "wrapped", "v.py", 80)
+    custom = e.method("v.py:<module>.custom", "custom", "v.py", 90)
+    lost = _decorated(e, "v.py", "lost", 99, ["login_required"])
+    e.call("path", "path('profile/', views.profile_view, name = 'profile')", "urls.py", 9,
+           refs=[(profile, "views.profile_view")])
+    e.call("path", "path('', views.index, name = 'login_required')", "urls.py", 5)
+    e.call("path", "path('w/', user_passes_test(f)(views.wrapped), {'a': 1}, name = 'w')", "urls.py", 6)
+    e.call("path", "path('c/', staff_only(views.custom))", "urls.py", 7)      # unknown wrapper: no claim
+    e.call("path", "path('d/', DoItFast.as_view(), name = 'd')", "urls.py", 8)
+    plan = _plan(e, django_repo, profiles.GENERIC)
+    got = {f: tuple(_entry(plan, f)[k] for k in ("guarded", "route", "http_method"))
+           for f in (profile, index, wrapped, custom, lost)}
+    assert got == {profile: ("true", "profile/", None), index: ("false", "", None),
+                   wrapped: ("true", "w/", None), custom: ("unknown", None, None),
+                   lost: ("unknown", None, None)}
+    assert sorted((g["name"], g["file_path"], g["line"]) for g in _guards(plan)) == [
+        ("login_required", "v.py", 68), ("user_passes_test", "urls.py", 6)]
+
+
+# ─────────────────────────────── guards: annotations ───────────────────────────────
+def test_spring_annotations(spring_repo):
+    e = Env()
+    for i, name in enumerate(("save", "list", "bare", "any"), 1):
+        e.method(f"A.{name}", name, "A.java", i * 10)
+    e.annotations = {"A.save": ["PostMapping", "PreAuthorize"], "A.list": ["GetMapping"],
+                     "A.bare": ["PreAuthorize"], "A.any": ["RequestMapping"]}
+    plan = _plan(e, spring_repo, profiles.GENERIC)
+    assert {n: tuple(_entry(plan, f"A.{n}")[k] for k in ("guarded", "route", "http_method"))
+            for n in ("save", "list", "bare", "any")} == {
+        "save": ("true", None, "POST"), "list": ("false", None, "GET"),
+        "bare": ("unknown", None, None), "any": ("false", None, None)}
+    assert [(g["name"], g["kind"], g["file_path"], g["line"]) for g in _guards(plan)] == [
+        ("PreAuthorize", "annotation", "A.java", 10)]
+
+
+# ─────────────────────────────── the plan as a whole ───────────────────────────────
+def test_build_plan_leaves_its_inputs_alone(express_repo):
+    envelope = _express_env().build()
+    batch = joern_adapter.normalize(envelope, SID)
+    before = copy.deepcopy((batch.scan_id, batch.nodes, batch.edges, envelope))
+    plan = overlay.build_plan(batch, envelope, profiles.EXPRESS, str(express_repo))
+    for _, props in plan.nodes:
+        props["touched"] = True
+    for edge in plan.edges:
+        edge[2]["touched"] = edge[4]["touched"] = True
+    assert (batch.scan_id, batch.nodes, batch.edges, envelope) == before
+
+
+def test_plan_does_not_depend_on_input_order(express_repo):
+    def shuffled(flip):
+        e = _express_env()
+        a, b = e.call("a", "a()", line=30), e.call("b", "b(x)", line=31)
+        e.flow(a, b, 1, "proven")
+        e.flow(b, b, None, "inferred")
+        e.flow(b, b, 1, "inferred")
+        envelope = e.build()
+        if flip:
+            for key in ("nodes", "edges", "entry_methods", "callback_sites"):
+                envelope[key] = envelope[key][::-1]
+        batch = joern_adapter.normalize(envelope, SID)
+        return overlay.build_plan(batch, envelope, profiles.EXPRESS, str(express_repo))
+    assert shuffled(False) == shuffled(True)
+
+
+def test_overlay_module_does_not_load_neo4j():
+    code = "import sys, orion.graph.overlay; sys.exit('neo4j' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
