@@ -1,0 +1,26 @@
+{
+  "status": "draft",
+  "pattern": "through_helper",
+  "note": "The handler gives the host to pingHost, which puts it in a shell command.",
+  "sources": [
+    {
+      "file": "PingController.java",
+      "line": 13
+    }
+  ],
+  "sinks": [
+    {
+      "file": "PingController.java",
+      "line": 19,
+      "category": "code_exec"
+    }
+  ],
+  "flows": [
+    {
+      "source_line": 13,
+      "sink_line": 19,
+      "expect": "flow"
+    }
+  ],
+  "entry_points": []
+}

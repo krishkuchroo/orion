@@ -126,6 +126,73 @@ def get_schema() -> dict:
     return get_schema_impl()
 
 
+# ─────────────────────────────── the agent's ready-made tools ───────────────────────────────
+# Off unless the server is started with ORION_MCP_AGENT_TOOLS=1. The Claude fleet starts this server too, with
+# `--permission-mode bypassPermissions`, and in that mode a tool its allowlist leaves out can still be called:
+# what must not reach the fleet must not be registered. The `*_impl` functions are always here.
+# Set the variable only in the MCP client's own `env` block. Never export it in a shell that runs
+# `orion scan --engine claude`: the server the fleet starts inherits that environment.
+import inspect  # noqa: E402 -- this block is kept apart from the tools above
+import os  # noqa: E402
+from typing import Annotated  # noqa: E402
+
+from pydantic import Field  # noqa: E402
+
+from .agent import tools as agent_tools  # noqa: E402
+
+AGENT_TOOLS_ENV = "ORION_MCP_AGENT_TOOLS"
+_AGENT_TOOLS = tuple(n for n in agent_tools.ALL if n not in ("run_cypher", "read_code"))
+_PARAM_TYPES = {"string": str, "integer": int, "boolean": bool}
+
+
+def _agent_impl(spec: agent_tools.ToolSpec):
+    """`<tool>_impl`: the tool's own arguments plus `scan_id` and `repo_path`. Its signature comes from the
+    registry, so names, types, defaults and descriptions cannot drift from it."""
+    def param(name: str, p: dict) -> inspect.Parameter:
+        kind = _PARAM_TYPES[p["type"]]
+        # The enum is shown but not enforced here: agent_tools.call answers a bad value with a readable error.
+        note = Field(description=p["description"], json_schema_extra={"enum": p["enum"]} if "enum" in p else None)
+        return inspect.Parameter(name, inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                                 default=inspect.Parameter.empty if p["required"] else p["default"],
+                                 annotation=Annotated[kind if p["required"] or p["default"] is not None
+                                                      else kind | None, note])
+
+    own = {name: param(name, p) for name, p in spec.params.items()}
+    scan = param("scan_id", {"type": "string", "required": True, "description": "the scan to ask about"})
+    repo = param("repo_path", {"type": "string", "required": False, "default": "",
+                               "description": "the scanned repo's folder; read_function needs it"})
+    signature = inspect.Signature([*(p for p in own.values() if p.default is p.empty), scan,
+                                   *(p for p in own.values() if p.default is not p.empty), repo],
+                                  return_annotation=dict)
+
+    def impl(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        given = bound.arguments
+        ctx = agent_tools.ToolContext(db=_get_db(), scan_id=given["scan_id"], repo_path=given["repo_path"])
+        return agent_tools.call(ctx, spec.name, {name: given[name] for name in own})
+
+    impl.__name__ = impl.__qualname__ = f"{spec.name}_impl"
+    impl.__doc__ = spec.description
+    impl.__signature__ = signature
+    impl.__annotations__ = {**{p.name: p.annotation for p in signature.parameters.values()}, "return": dict}
+    return impl
+
+
+for _name in _AGENT_TOOLS:
+    globals()[f"{_name}_impl"] = _agent_impl(agent_tools.REGISTRY[_name])
+
+
+def register_agent_tools(server: FastMCP) -> None:
+    """Offer the ready-made tools on `server`, under their registry names."""
+    for name in _AGENT_TOOLS:
+        server.tool(name=name)(globals()[f"{name}_impl"])
+
+
+if os.environ.get(AGENT_TOOLS_ENV) == "1":
+    register_agent_tools(mcp)
+
+
 def main() -> None:
     mcp.run()
 

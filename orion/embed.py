@@ -120,6 +120,20 @@ def _patch_transformers_compat() -> None:
         PreTrainedModel.get_head_mask = get_head_mask
 
 
+def _refuse_shadowed_model(name: str) -> None:
+    """A model name is tried as a local path before the hub, and it loads with trust_remote_code. So in an
+    untrusted checkout a folder of that name would run its code. The first part of the name counts too: the
+    model takes some of its code from a second repo under it. An absolute path is the user's own choice."""
+    if os.path.isabs(name):
+        return
+    for path in (name, name.split("/", 1)[0]):
+        if os.path.lexists(path):
+            raise RuntimeError(
+                f"failed to load embedding model {name!r}: {path!r} in the current directory would be loaded "
+                "as the embedding model, with code execution; run Orion from another directory or set "
+                "ORION_EMBED_MODEL to an absolute path")
+
+
 def _get_model():
     """Lazy singleton: load the local embedding model once per process."""
     global _model
@@ -127,6 +141,7 @@ def _get_model():
         return _model
     with _model_lock:
         if _model is None:
+            _refuse_shadowed_model(config.EMBED_MODEL)
             try:
                 from sentence_transformers import SentenceTransformer
             except ImportError as exc:

@@ -1,0 +1,26 @@
+{
+  "status": "draft",
+  "pattern": "through_callback",
+  "note": "The save callback closes over the query value and redirects to it.",
+  "sources": [
+    {
+      "file": "app.js",
+      "line": 8
+    }
+  ],
+  "sinks": [
+    {
+      "file": "app.js",
+      "line": 12,
+      "category": "redirect"
+    }
+  ],
+  "flows": [
+    {
+      "source_line": 8,
+      "sink_line": 12,
+      "expect": "flow"
+    }
+  ],
+  "entry_points": []
+}

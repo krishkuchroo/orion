@@ -1,0 +1,14 @@
+{
+  "status": "draft",
+  "pattern": "guarded_route",
+  "note": "@PreAuthorize lets only admins call the handler.",
+  "sources": [],
+  "sinks": [],
+  "flows": [],
+  "entry_points": [
+    {
+      "function": "listUsers",
+      "guarded": "true"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "status": "draft",
+  "pattern": "through_callback",
+  "note": "The lambda closes over the request parameter and puts it in the SQL.",
+  "sources": [
+    {
+      "file": "SearchController.java",
+      "line": 20
+    }
+  ],
+  "sinks": [
+    {
+      "file": "SearchController.java",
+      "line": 23,
+      "category": "sql"
+    }
+  ],
+  "flows": [
+    {
+      "source_line": 20,
+      "sink_line": 23,
+      "expect": "flow"
+    }
+  ],
+  "entry_points": []
+}

@@ -1,0 +1,17 @@
+{
+  "status": "draft",
+  "pack": "spring",
+  "registrations": [
+    {"file": "OrderController.java", "line": 13, "http_method": "GET", "route": "/orders", "expect": "false", "note": "mapping alone"},
+    {"file": "OrderController.java", "line": 16, "http_method": "POST", "route": "/orders", "expect": "true", "note": "PreAuthorize with a role"},
+    {"file": "OrderController.java", "line": 20, "http_method": "GET", "route": "/open", "expect": "false", "note": "PreAuthorize that permits everyone"},
+    {"file": "OrderController.java", "line": 24, "http_method": "DELETE", "route": "/orders/{id}", "expect": "true", "note": "RolesAllowed"},
+    {"file": "OrderController.java", "line": 28, "http_method": "PUT", "route": "/orders/{id}", "expect": "true", "note": "Secured with a role"},
+    {"file": "OrderController.java", "line": 32, "http_method": "GET", "route": "/first", "expect": "false", "note": "Secured that admits anonymous callers"},
+    {"file": "OrderController.java", "line": 36, "http_method": "GET", "route": "/health", "expect": "false", "note": "PermitAll"},
+    {"file": "OrderController.java", "line": 40, "http_method": "POST", "route": "/import", "expect": "false", "note": "harmless annotations"},
+    {"file": "OrderController.java", "line": 46, "http_method": null, "route": "/audit", "expect": "true", "note": "guard above a mapping with no verb"},
+    {"file": "OrderController.java", "line": 49, "http_method": "GET", "route": "/tenant", "expect": "unknown", "note": "a project's own annotation"},
+    {"file": "OrderController.java", "line": 53, "http_method": "PATCH", "route": "/orders/{id}", "expect": "false", "note": "mapping alone"}
+  ]
+}

@@ -341,3 +341,27 @@ def test_sharpemu_fits_memory(tmp_path):
     for k in ("window_peak_mb", "accumulators_mb", "batch_mb", "driver_mb"):
         assert k in br, f"missing peak-RSS breakdown term: {k}"
     print("peak-RSS breakdown (MB):", br, "total getrusage:", round(peak_mb))
+
+
+# ─────────────────────────── Envelope extras: callback sites, annotations, method end lines ───────────────────────────
+@pytest.mark.slow
+def test_stream_extras_parity(tmp_path):
+    cpg = "fixtures/NodeGoat/cpg.bin"
+    if not Path(cpg).exists():
+        pytest.skip("NodeGoat cpg.bin not present")
+    prof = profiles.select_profile("fixtures/NodeGoat")
+    legacy = J.project_graphson(_export(cpg), profile=prof)
+    stream = S.build_envelope(str(cpg), tmp_path, prof)
+
+    def _line_ends(env):
+        ends = defaultdict(list)
+        for n in env["nodes"]:
+            if n["label"] == "METHOD":
+                ends[n["props"]["FULL_NAME"]].append(n["props"].get("LINE_NUMBER_END"))
+        return {full: Counter(v) for full, v in ends.items()}
+
+    assert legacy["callback_sites"]                              # not vacuous on NodeGoat
+    assert any(set(c) != {None} for c in _line_ends(legacy).values())
+    assert stream["callback_sites"] == legacy["callback_sites"]
+    assert stream["method_annotations"] == legacy["method_annotations"]
+    assert _line_ends(stream) == _line_ends(legacy)
