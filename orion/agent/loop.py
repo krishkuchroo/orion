@@ -1,0 +1,194 @@
+"""The agent loop: ask the model, run the tool it names, show it the result, until it ends or a budget does.
+
+It works with any `generate` (`orion.agent.models`). Decoding is unconstrained and every reply is checked here. An
+ending is only ever something the model wrote: when it does not end properly, `LoopResult.error` says why, and
+`answer` and `final` stay None.
+"""
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from ..lm.model import ContextOverflow, merge_consecutive_roles
+from . import protocol
+from . import tools as agent_tools
+from .tools import ALL, ToolContext
+
+# For a model that cannot count tokens itself. Only ever used to decide what to drop, never reported.
+CHARS_PER_TOKEN = 3
+_COUNTS = ("prompt_tokens", "completion_tokens", "cached_tokens")
+
+
+@dataclass(frozen=True)
+class Budget:
+    max_steps: int = 12         # tool calls, failed ones too
+    max_missteps: int = 2       # replies in a row that are neither a tool call nor an ending
+    reply_tokens: int = 700     # kept free for the reply when the prompt is fitted
+    result_chars: int = 6000    # of one tool result, as shown to the model
+
+
+@dataclass
+class LoopResult:
+    answer: str | None = None       # the prose ending
+    final: dict | None = None       # the whole {"action": "final", ...} object
+    steps: list[dict] = field(default_factory=list)
+    stopped: bool = False
+    error: str | None = None
+    seen_text: str = ""             # every tool result as the model saw it, also those dropped later
+
+
+@dataclass
+class _Exchange:
+    """One reply of the model and what it was told."""
+    reply: str
+    told: str
+    tool: str | None = None         # None for a misstep
+    dropped: bool = False
+
+    def messages(self) -> list[dict]:
+        return [{"role": "assistant", "content": self.reply}, {"role": "user", "content": self.told}]
+
+
+def _drop_one(exchanges: list[_Exchange]) -> bool:
+    """Free some of the prompt: the oldest result, or once they are all gone, the oldest exchange. The newest result
+    and the newest exchange stay. False when there is nothing left to drop."""
+    newest = next((e for e in reversed(exchanges) if e.tool is not None), None)
+    old = [e for e in exchanges[:-1] if e is not newest]
+    for e in old:
+        if e.tool is not None and not e.dropped:
+            e.told, e.dropped = f"RESULT: {e.tool}: [dropped to make room]", True
+            return True
+    if old:
+        exchanges[:] = [e for e in exchanges if e is not old[0]]
+    return bool(old)
+
+
+def _size(model, messages: list[dict]) -> int:
+    """The prompt's tokens: the model's own count if it has one, else an estimate."""
+    count = getattr(model, "prompt_tokens", None)
+    if callable(count):
+        return len(count(messages))
+    return sum(len(m["content"]) for m in messages) // CHARS_PER_TOKEN
+
+
+def _ask(model, base: list[dict], exchanges: list[_Exchange], last: list[dict], budget: Budget, on_token, should_stop):
+    """One reply, after dropping what does not fit. ContextOverflow gets out only when nothing is left to drop."""
+    cap = getattr(model, "context_cap", None)
+    while True:
+        messages = merge_consecutive_roles([*base, *(m for e in exchanges for m in e.messages()), *last])
+        if cap is not None and _size(model, messages) > cap - budget.reply_tokens and _drop_one(exchanges):
+            continue
+        try:
+            return model.generate(messages, constrain=False, on_token=on_token, should_stop=should_stop)
+        except ContextOverflow:
+            if not _drop_one(exchanges):
+                raise
+
+
+def _how_to_end(final_keys: tuple[str, ...] | None) -> str:
+    if final_keys is None:
+        return "answer in plain prose, without a JSON object"
+    keys = "".join(f',"{k}":...' for k in final_keys)
+    return f'reply with only the JSON object {{"action":"final"{keys}}}'
+
+
+def _wrong_ending(kind: str, value, final_keys: tuple[str, ...] | None) -> str | None:
+    """Why this reply cannot end the run; None if it can."""
+    if kind == "invalid":
+        return value
+    if final_keys is None:
+        return None if kind == "answer" else "a JSON object is not an answer"
+    if kind != "final":
+        return "prose does not end this task" if kind == "answer" else "a tool call does not end this task"
+    missing = [k for k in final_keys if k not in value]
+    return f"final is missing: {', '.join(missing)}" if missing else None
+
+
+def run(model, ctx: ToolContext, messages: list[dict], *, tools: tuple[str, ...] = ALL, budget: Budget = Budget(),
+        final_keys: tuple[str, ...] | None = None, on_step: Callable[[dict], None] | None = None,
+        on_token: Callable[[str], None] | None = None, should_stop: Callable[[], bool] | None = None) -> LoopResult:
+    """Run `model` until it ends. `messages` (the system message, any history, the task) is sent whole every time and
+    is not changed; only what the loop itself adds is ever dropped to fit the context.
+
+    With `final_keys=None` prose ends the run (`answer`); otherwise only {"action": "final"} with those keys does
+    (`final`). After `budget.max_steps` tool calls the model is asked once to end, and its next reply is the last.
+
+    `on_step(step)` is called after each tool call. A step's `result` is the tool's whole dict, which can be more than
+    the model was shown; `truncated` is True if either the tool or the loop cut it. `on_token` gets the text of every
+    turn, so also the JSON of tool calls. `should_stop` is asked before and after each turn, and by the model while
+    it writes; a reply that was cut short is thrown away."""
+    out = LoopResult()
+    exchanges: list[_Exchange] = []
+    seen: list[str] = []
+    missteps = 0
+    stop = should_stop or (lambda: False)
+
+    while True:
+        if stop():
+            out.stopped = True
+            break
+        forced = len(out.steps) >= budget.max_steps
+        last = [{"role": "user", "content": "The tool budget is used up. Using only what the results showed, "
+                                            f"{_how_to_end(final_keys)} now."}] if forced else []
+        started = time.perf_counter()
+        try:
+            reply = _ask(model, messages, exchanges, last, budget, on_token, should_stop)
+        except ContextOverflow as exc:
+            out.error = f"the task does not fit the model's context ({exc})"
+            break
+        except Exception as exc:  # noqa: BLE001 -- a model failure is reported, never an invented ending
+            out.error = f"the model failed: {type(exc).__name__}: {exc}"
+            break
+        wall = time.perf_counter() - started
+        if stop():
+            out.stopped = True
+            break
+
+        text = reply.text or ""
+        prose, kind, value = protocol.split_reply(text, tools)
+        if forced or kind not in ("action", "unknown"):
+            problem = _wrong_ending(kind, value, final_keys)
+            if problem is None:
+                if kind == "final":
+                    out.final = value
+                else:
+                    out.answer = value
+                break
+            missteps += 1
+            if forced or missteps >= budget.max_missteps:
+                when = "after the tool budget was used up" if forced else f"after {missteps} unusable replies in a row"
+                out.error = f"the model did not end properly {when}: {problem}"
+                break
+            exchanges.append(_Exchange(text or "(empty reply)", (
+                f'ERROR: {problem}. Reply with one JSON object {{"action":"<tool>",...}}, where <tool> is one of: '
+                f"{', '.join(tools)}. Or, to end, {_how_to_end(final_keys)}.")))
+            continue
+
+        missteps = 0
+        name, args = value["action"], {k: v for k, v in value.items() if k != "action"}
+        started = time.perf_counter()
+        result = (agent_tools.call(ctx, name, args) if kind == "action"
+                  else {"error": protocol.unknown_tool(name, tools)})
+        tool_s = time.perf_counter() - started
+        shown, cut = protocol.render_result(name, result, budget.result_chars)
+        seen.append(shown)
+        exchanges.append(_Exchange(text, shown, tool=protocol.tool_label(name)))
+        step = {"n": len(out.steps) + 1, "tool": name, "args": args, "caption": prose, "result": result,
+                "row_count": result.get("row_count"), "truncated": cut or bool(result.get("truncated")),
+                "error": result.get("error"), "wall_s": round(wall, 2), "tool_s": round(tool_s, 2),
+                **{k: getattr(reply, k) for k in _COUNTS}}
+        out.steps.append(step)
+        if on_step is not None:
+            on_step(step)
+
+    out.seen_text = "\n".join(seen)
+    return out
+
+
+def step_to_json(step: dict) -> dict:
+    """`step` for a JSON log: a token count the model did not report (-1) is None, and any value JSON has no form for
+    is its text."""
+    out = json.loads(json.dumps(step, default=str))
+    return {**out, **{k: None for k in _COUNTS if out.get(k) is not None and out[k] < 0}}
