@@ -9,7 +9,8 @@ from pathlib import Path
 from orion.graph import diffmap
 
 ROOT = str(Path(__file__).resolve().parent.parent)
-MODULES = "orion.graph.diffmap"
+MODULES = ("orion.graph.diffmap, orion.graph.cache, orion.graph.incremental, orion.review.identity, "
+           "orion.review.diff, orion.review.render, orion.review.explain, orion.review.run")
 
 SAMPLE_DIFF = """diff --git a/a.js b/a.js
 index 111..222 100644
