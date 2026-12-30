@@ -45,6 +45,9 @@ packages = ["orion", "orion.graph", "orion.lm", "orion.runtime", "orion.ui", "or
 # Krish's Orion-LM system prompt ships with the package (format.system_message reads it).
 "orion.lm" = ["system_prompt.txt", "schema_card.txt"]
 "orion.agent" = ["schema_card.txt"]
+# The streaming build runs the Joern script; the UI chat reads its prompt.
+"orion.graph" = ["joern_scripts/*.sc"]
+"orion.ui" = ["chat_prompt.txt"]
 
 [tool.pytest.ini_options]
 # Scope bare `pytest` to Orion's own suite so it never recurses into the gitignored `fixtures/` scan
