@@ -1,18 +1,20 @@
 """Smoke run of the agent loop with a real local model: five fixed questions about one NodeGoat scan.
 
 It shows that the loop runs end to end, and what the model did. It is not a quality gate, and nothing is retried: one
-run per question, whatever comes out. The model is loaded once, from ORION_LLM_PATH, through `open_model`; each question
-starts from an empty prompt cache and the same seed.
+run per question and seed, whatever comes out. The model is loaded from ORION_LLM_PATH through `open_model`, once per seed
+and never two at a time; each question starts from an empty prompt cache and the seed.
 
     NEO4J_URI=bolt://localhost:7689 ORION_LLM_PATH=<model folder> ./.venv/bin/python scripts/agent_smoke.py \\
-        --scan-id <scan_id> --repo fixtures/NodeGoat --out docs/notes/agent-smoke-<date> --model-label "<which model>"
+        --scan-id <scan_id> --repo fixtures/NodeGoat --seeds 0,1,2 --out docs/notes/agent-smoke-<date> \\
+        --model-label "<which model>"
 
-Writes `<out>.md` (the table), and in `<out>/`: `steps.jsonl` (the tool steps), `replies.jsonl` (the model's raw replies)
-and `results.json`. Refuses to write over an earlier run. Do not run it with Joern or another model in memory.
+Writes in `<out>/`: `table.md`, `steps.jsonl` (the tool steps), `replies.jsonl` (the model's raw replies) and
+`results.json` (every measurement and answer). Refuses to write over an earlier run. Do not run it with Joern or another model in memory.
 """
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import sys
@@ -22,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from orion.agent import citations, loop, tools  # noqa: E402
-from orion.agent.config import load_config  # noqa: E402
+from orion.agent.config import load_config, sampling  # noqa: E402
 from orion.agent.models import open_model  # noqa: E402
 from orion.agent.prompts import system_prompt  # noqa: E402
 from orion.graphdb import GraphDB  # noqa: E402
@@ -87,18 +89,18 @@ def ask(model, ctx, known_files: set[str], key: str, question: str, mx) -> tuple
 
 def table(info: dict, rows: list[dict]) -> str:
     out = [f"# Agent smoke run on NodeGoat ({info['date']})", "",
-           "Five fixed questions, one run each, through `orion.agent.loop` with the default budget "
+           "Five fixed questions, one run each per seed, through `orion.agent.loop` with the default budget "
            "(`scripts/agent_smoke.py`). Not a quality gate.", "",
-           f"- Model: {info['model']}", f"- Sampling: {info['sampling']}, seed {info['seed']}",
+           f"- Model: {info['model']}", f"- Sampling: {info['sampling']}",
            f"- Context cap: {info['context_cap']} tokens; the model's own reply limit: {info['max_tokens']}",
            f"- Scan: `{info['scan_id']}`",
-           f"- Model load: {info['load_s']} s, MLX peak {info['load_peak_mb']} MB", "",
-           "| question | ended | steps | tools called | tool errors | missteps | citations grounded / ungrounded | "
+           f"- System prompt: {info['system_prompt_chars']} characters, {info['system_prompt_tokens']} tokens", "",
+           "| question | seed | ended | steps | tools called | tool errors | missteps | citations grounded / ungrounded | "
            "prompt tokens (cached) | reply tokens | seconds | MLX peak MB |",
-           "|---|---|---|---|---|---|---|---|---|---|---|"]
+           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         u = r["usage"]
-        out.append(f"| {r['question']} | {r['ended']} | {r['steps']} | {', '.join(r['tools']) or 'none'} | "
+        out.append(f"| {r['question']} | {r['seed']} | {r['ended']} | {r['steps']} | {', '.join(r['tools']) or 'none'} | "
                    f"{r['tool_errors']} | {r['missteps']} | {r['grounded']} / {r['ungrounded']} | "
                    f"{u['prompt_tokens']} ({u['cached_tokens']}) | {u['completion_tokens']} | {r['seconds']} | "
                    f"{r['mlx_peak_mb']} |")
@@ -110,12 +112,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--scan-id", required=True)
     ap.add_argument("--repo", required=True)
-    ap.add_argument("--out", required=True, help="folder for the logs; the table goes to <out>.md")
+    ap.add_argument("--out", required=True, help="a new folder for the table and the logs")
+    ap.add_argument("--seeds", default="0", help="comma-separated, such as 0,1,2")
     ap.add_argument("--model-label", required=True, help="which model this is, for the table")
     args = ap.parse_args()
-    out, note = Path(args.out), Path(args.out + ".md")
-    if out.exists() or note.exists():
-        ap.error(f"{out} or {note} is already there")
+    out, seeds = Path(args.out), [int(s) for s in args.seeds.split(",")]
+    if out.exists():
+        ap.error(f"{out} is already there")
     cfg = load_config()
     if cfg.provider != "local":
         ap.error("this measures a local MLX model; unset ORION_LLM_PROVIDER")
@@ -127,24 +130,29 @@ def main() -> int:
     known_files = {r["file"] for r in files["rows"]}
 
     import mlx.core as mx
-    started = time.perf_counter()
-    model = open_model(cfg, repo_path=ctx.repo_path)
-    info = {"date": time.strftime("%Y-%m-%d"), "model": args.model_label, "sampling": model.sampling, "seed": model.seed,
-            "context_cap": model.context_cap, "max_tokens": model.max_tokens, "scan_id": args.scan_id,
-            "load_s": round(time.perf_counter() - started, 1), "load_peak_mb": round(mx.get_peak_memory() / 2**20)}
-    print("loaded", json.dumps(info), flush=True)
-
+    prompt = system_prompt(tools.ALL, TASK)
+    info = {"date": time.strftime("%Y-%m-%d"), "model": args.model_label, "scan_id": args.scan_id, "seeds": seeds,
+            "sampling": ", ".join(f"{k} {v} ({sampling(cfg).sources[k]})" for k, v in sampling(cfg).values().items()
+                                  if k != "seed"),
+            "system_prompt_chars": len(prompt)}
     out.mkdir(parents=True)
     rows: list[dict] = []
-    for key, question in QUESTIONS:
-        row, steps, replies = ask(model, ctx, known_files, key, question, mx)
-        rows.append(row)
-        for name, lines in (("steps.jsonl", steps), ("replies.jsonl", replies)):
-            with open(out / name, "a", encoding="utf-8") as f:
-                f.writelines(json.dumps(line, ensure_ascii=False) + "\n" for line in lines)
-        (out / "results.json").write_text(json.dumps({**info, "questions": rows}, indent=1, ensure_ascii=False) + "\n")
-        note.write_text(table(info, rows))
-        print(json.dumps({k: v for k, v in row.items() if k != "text"}, ensure_ascii=False), flush=True)
+    for seed in seeds:
+        model = open_model(dataclasses.replace(cfg, seed=seed), repo_path=ctx.repo_path)
+        info |= {"context_cap": model.context_cap, "max_tokens": model.max_tokens,
+                 "system_prompt_tokens": len(model.tokenizer.encode(prompt, add_special_tokens=False))}
+        print("loaded", json.dumps({**info, "seed": model.seed, "in_effect": model.sampling}), flush=True)
+        for key, question in QUESTIONS:
+            row, steps, replies = ask(model, ctx, known_files, key, question, mx)
+            rows.append({"seed": seed, **row})
+            for name, lines in (("steps.jsonl", steps), ("replies.jsonl", replies)):
+                with open(out / name, "a", encoding="utf-8") as f:
+                    f.writelines(json.dumps({"seed": seed, **line}, ensure_ascii=False) + "\n" for line in lines)
+            (out / "results.json").write_text(json.dumps({**info, "runs": rows}, indent=1, ensure_ascii=False) + "\n")
+            (out / "table.md").write_text(table(info, rows))
+            print(json.dumps({k: v for k, v in rows[-1].items() if k != "text"}, ensure_ascii=False), flush=True)
+        model.unload()
+        del model
     return 0
 
 
