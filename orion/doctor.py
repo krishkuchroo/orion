@@ -66,6 +66,8 @@ def _check_model(cfg: llm_config.ModelConfig) -> tuple[str, str]:
         where = f"local model at {Path(cfg.path).resolve()}, context {cfg.context_cap}"
         if not os.path.exists(cfg.path):
             return "fail", f"{where}: not found; run `orion model pull`"
+        if not (cfg.path.endswith(".gguf") or any(Path(cfg.path).glob("*.safetensors"))):
+            return "fail", f"{where}: model folder has no weights (interrupted download?)"
         if not (_has_module("mlx_lm") or cfg.path.endswith(".gguf")):
             return "warn", f'{where}: mlx_lm is not installed (pip install -e ".[lm]")'
         try:

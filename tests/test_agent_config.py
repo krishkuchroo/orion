@@ -234,6 +234,7 @@ def _lines(out):
 
 def test_doctor_local_model_present(probes, tmp_path, monkeypatch, capsys):
     default_model_dir(tmp_path).mkdir(parents=True)
+    (default_model_dir(tmp_path) / "model.safetensors").touch()
     monkeypatch.setattr(doctor, "_has_module", lambda name: True)
     assert cli.main(["doctor"]) == 0
     got = _lines(capsys.readouterr().out)
@@ -243,6 +244,7 @@ def test_doctor_local_model_present(probes, tmp_path, monkeypatch, capsys):
 def test_doctor_shows_the_sampling_in_effect_and_where_it_comes_from(probes, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(doctor, "_has_module", lambda name: True)
     monkeypatch.setenv("ORION_LLM_PATH", local_model(tmp_path, '{"top_p": 0.9}')["ORION_LLM_PATH"])
+    (tmp_path / "m" / "model.safetensors").touch()
     monkeypatch.setenv("ORION_LLM_TEMPERATURE", "0.2")
     assert cli.main(["doctor"]) == 0
     out = capsys.readouterr().out
@@ -256,6 +258,16 @@ def test_doctor_missing_local_model_fails(probes, capsys):
     assert cli.main(["doctor"]) == 1
     out = capsys.readouterr().out
     assert _lines(out)["model"] == "fail" and "orion model pull" in out
+
+
+def test_doctor_a_model_folder_without_weights_fails(probes, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(doctor, "_has_module", lambda name: True)
+    folder = default_model_dir(tmp_path)
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text("{}")
+    assert cli.main(["doctor"]) == 1
+    out = capsys.readouterr().out
+    assert _lines(out)["model"] == "fail" and "model folder has no weights (interrupted download?)" in out
 
 
 def test_doctor_names_the_remote_host_once_and_never_the_key(probes, monkeypatch, capsys):
