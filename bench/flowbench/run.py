@@ -124,8 +124,10 @@ def compare(want: dict, facts: dict | None) -> list[dict]:
 
     have = facts or {"sources": [], "sinks": [], "flows": [], "entry_points": {}}
     for s in want["sources"]:
-        found = any((f["file"], f["line"]) == (s["file"], s["line"]) for f in have["sources"])
-        add("source", "right" if found else "other_source_line" if have["sources"] else "missing", f"source at line {s['line']}",
+        at = {f["line"] for f in have["sources"] if f["file"] == s["file"]}
+        first_call = s.get("first_call_line") in at         # the first call that takes the input: Orion marks calls
+        add("source", "right" if s["line"] in at else "right_first_call" if first_call else
+            "other_source_line" if have["sources"] else "missing", f"source at line {s['line']}",
             f"sources at lines {sorted({f['line'] for f in have['sources']})}")
     for s in want["sinks"]:
         here = sorted({(f["category"], f["match"]) for f in have["sinks"]
@@ -136,14 +138,16 @@ def compare(want: dict, facts: dict | None) -> list[dict]:
     for f in want["flows"]:
         into = [g for g in have["flows"] if g["sink_line"] == f["sink_line"]]
         exact = [g for g in into if g["source_line"] == f["source_line"]]
+        first_call = [g for g in into if g["source_line"] == f.get("source_first_call_line")]
         got = f"flows into that sink start at lines {sorted({g['source_line'] for g in into})}"
         text = f"{f['expect']} from line {f['source_line']} to line {f['sink_line']}"
         if f["expect"] == "no_flow":        # nothing untrusted reaches this sink, so any flow into it is false
             add("flow", "false_flow" if into else "right", text, got)
         else:
-            add("flow", "right" if exact else "other_source_line" if into else "missing", text, got)
+            add("flow", "right" if exact else "right_first_call" if first_call else
+                "other_source_line" if into else "missing", text, got)
         if "sanitized" in f:
-            marks = {g["sanitized"] for g in exact or into}
+            marks = {g["sanitized"] for g in exact or first_call or into}
             add("sanitized", "not_measured" if not marks else "right" if marks == {f["sanitized"]} else "wrong",
                 f"sanitized {str(f['sanitized']).lower()} on that flow", f"sanitized: {sorted(marks)}")
     for e in want["entry_points"]:
@@ -153,17 +157,19 @@ def compare(want: dict, facts: dict | None) -> list[dict]:
     return out
 
 
-def passed(checks: list[dict], *, ignore_source_line: bool = False) -> bool:
-    """Every expectation holds. `sanitized` is reported on its own and does not count. `ignore_source_line` also
-    accepts a source, or the start of a flow, that the graph has on another line than the one expected."""
-    good = ("right", "other_source_line") if ignore_source_line else ("right",)
+def passed(checks: list[dict], *, either_start: bool = False, ignore_source_line: bool = False) -> bool:
+    """Every expectation holds. `sanitized` is reported on its own and does not count. `either_start` also accepts a
+    source, or the start of a flow, at the first call that takes the input (Krish's rule, 2026-12-30: both starts
+    count). `ignore_source_line` accepts one on any line at all."""
+    good = ("right",) + (("right_first_call",) if either_start or ignore_source_line else ()) \
+        + (("other_source_line",) if ignore_source_line else ())
     return all(c["verdict"] in good for c in checks if c["kind"] != "sanitized")
 
 
 # ─────────────────────────────── the pinned outcome ───────────────────────────────
 def outcome(checks: list[dict]) -> dict:
     """What measured.json keeps of a case: whether it passes, and each expectation's verdict."""
-    return {"passed": passed(checks), "expectations": {
+    return {"passed": passed(checks), "passed_either_start": passed(checks, either_start=True), "expectations": {
         c["expected"]: {"held": c["verdict"] == "right", "verdict": c["verdict"]} for c in checks}}
 
 
@@ -188,11 +194,15 @@ def report(results: list[dict]) -> str:
     langs = [lang for lang in LANGS if any(r["lang"] == lang for r in results)]
     by_case = {(r["lang"], r["pattern"]): r for r in results}
     lines = []
-    for title, loose in (("passes", False), ("after the fact: passes when the line of the source is ignored (see the README)", True)):
+    for title, loose in (("passes, strict: the source is the line that reads the input", {}),
+                         ("passes, either start: that line or the first call that takes the input",
+                          {"either_start": True}),
+                         ("after the fact: passes when the line of the source is ignored (see the README)",
+                          {"ignore_source_line": True})):
         lines += [title, f"{'pattern':<17} {'passes':>7}  " + " ".join(f"{lang:>7}" for lang in langs)]
         totals = Counter()
         for pattern in PATTERNS:
-            ok = {lang: passed(by_case[lang, pattern]["checks"], ignore_source_line=loose) for lang in langs}
+            ok = {lang: passed(by_case[lang, pattern]["checks"], **loose) for lang in langs}
             totals.update(ok)
             lines.append(f"{pattern:<17} {f'{sum(ok.values())}/{len(langs)}':>7}  "
                          + " ".join(f"{'pass' if ok[lang] else 'FAIL':>7}" for lang in langs))

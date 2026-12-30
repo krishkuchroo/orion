@@ -5,7 +5,8 @@
   "sources": [
     {
       "file": "app.js",
-      "line": 12
+      "line": 12,
+      "first_call_line": 13
     }
   ],
   "sinks": [
@@ -19,7 +20,8 @@
     {
       "source_line": 12,
       "sink_line": 8,
-      "expect": "flow"
+      "expect": "flow",
+      "source_first_call_line": 13
     }
   ],
   "entry_points": []

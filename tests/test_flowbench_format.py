@@ -39,13 +39,16 @@ def test_format(lang, pattern):
         return type(line) is int and 1 <= line <= len(lines) and any(c.isalnum() for c in lines[line - 1])
 
     for s in data["sources"]:
-        assert set(s) == {"file", "line"} and s["file"] == code[0].name and real(s["line"]), s
+        # `first_call_line` is optional: the line of the first call that takes the input, read from the source.
+        assert set(s) - {"first_call_line"} == {"file", "line"} and s["file"] == code[0].name and real(s["line"]), s
+        assert real(s.get("first_call_line", s["line"])), s
     for s in data["sinks"]:
         assert set(s) == {"file", "line", "category"} and s["file"] == code[0].name and real(s["line"]), s
         assert s["category"] in pathfind._SINK_SEVERITY
     for f in data["flows"]:
         # `sanitized` is optional: whether a known sanitizer is on the path. It is reported apart from the pass rate.
-        assert set(f) - {"sanitized"} == {"source_line", "sink_line", "expect"}, f
+        assert set(f) - {"sanitized", "source_first_call_line"} == {"source_line", "sink_line", "expect"}, f
+        assert f.get("source_first_call_line") in {s.get("first_call_line") for s in data["sources"]}, f
         assert f["expect"] in ("flow", "no_flow") and type(f.get("sanitized", True)) is bool
         assert f["source_line"] in {s["line"] for s in data["sources"]}
         assert f["sink_line"] in {s["line"] for s in data["sinks"]}
@@ -147,6 +150,22 @@ def test_a_case_can_pass_apart_from_where_the_source_is_marked():
     assert not run.passed(checks, ignore_source_line=True)
 
 
+def test_either_start_accepts_the_first_call_and_nothing_else():
+    expected = _expected(sources=[{"file": "a.js", "line": 3, "first_call_line": 4}],
+                         flows=[{"source_line": 3, "sink_line": 5, "expect": "flow", "source_first_call_line": 4}])
+    at_call = _facts(sources=[{"file": "a.js", "line": 4}], flows=[{"source_line": 4, "sink_line": 5, "sanitized": False}])
+    checks = run.compare(expected, at_call)
+    assert [(c["kind"], c["verdict"]) for c in checks] == [("source", "right_first_call"), ("sink", "right"),
+                                                            ("flow", "right_first_call")]
+    assert not run.passed(checks) and run.passed(checks, either_start=True)
+    assert run.outcome(checks)["passed"] is False and run.outcome(checks)["passed_either_start"] is True
+    assert run.passed(run.compare(expected, _facts()), either_start=True)          # the reading line still counts
+    elsewhere = _facts(sources=[{"file": "a.js", "line": 5}], flows=[{"source_line": 5, "sink_line": 5, "sanitized": False}])
+    checks = run.compare(expected, elsewhere)
+    assert not run.passed(checks, either_start=True) and run.passed(checks, ignore_source_line=True)
+    assert not run.passed(run.compare(_expected(), at_call), either_start=True)    # a case with no first-call line
+
+
 # ─────────────────────────────── reading the graph ───────────────────────────────
 def test_read_graph_finds_the_handler_by_name_and_makes_paths_relative(monkeypatch, tmp_path):
     rows = {
@@ -191,13 +210,14 @@ def test_measured_has_every_case_and_expectation_and_no_others():
     for lang, pattern in CASES:
         case = measured["cases"][f"{lang}/{pattern}"]
         checks = run.compare(run.expected(lang, pattern), None)
-        assert set(case) == {"passed", "expectations"}
+        assert set(case) == {"passed", "passed_either_start", "expectations"}
         assert list(case["expectations"]) == [c["expected"] for c in checks]
         for c, e in zip(checks, case["expectations"].values()):
             assert set(e) == {"held", "verdict"} and e["held"] is (e["verdict"] == "right")
             assert e["verdict"] != "not_built"
             c["verdict"] = e["verdict"]
         assert case["passed"] is run.passed(checks)
+        assert case["passed_either_start"] is run.passed(checks, either_start=True)
 
 
 def _results(facts, error=None):
@@ -210,7 +230,7 @@ def test_write_measured_pins_a_full_run_and_refuses_one_that_did_not_build(monke
     assert "not written" in run.write_measured(_results(None, "no Joern"))
     assert not run.MEASURED.exists()
     run.write_measured(_results(_facts(flows=[])))
-    assert run.measured()["cases"] == {"js/direct": {"passed": False, "expectations": {
+    assert run.measured()["cases"] == {"js/direct": {"passed": False, "passed_either_start": False, "expectations": {
         "source at line 3": {"held": True, "verdict": "right"},
         "sql sink at line 5": {"held": True, "verdict": "right"},
         "flow from line 3 to line 5": {"held": False, "verdict": "missing"}}}}

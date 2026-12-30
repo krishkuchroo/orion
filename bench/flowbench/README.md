@@ -27,6 +27,9 @@ Each case is built as its own scan, `flowbench-<lang>-<pattern>`, and that scan 
 
 - A **source** is the line where the program reads the request (`req.query.x`, `request.args`), or, in Spring, the
   line that declares the handler's parameter.
+- `first_call_line` (on a source) and `source_first_call_line` (on a flow) give the line of the first call that takes
+  the input, read from the source by hand like every other answer. Orion marks calls, so this is where its source can
+  be. Krish's rule (2026-12-30): a source or a flow start at either line counts.
 - A **sink** is the line of the dangerous call. Its category is one of Orion's.
 - Lists hold what the case is about, not everything in it. Extra sources and sinks in the graph are not counted.
 - `note` says why. `sanitized` on a flow is optional: whether a known sanitizer is on the path.
@@ -35,7 +38,9 @@ Each case is built as its own scan, `flowbench-<lang>-<pattern>`, and that scan 
 
 A case passes when every source, sink, flow and guard in it is right. `sanitized` is reported on its own.
 
-**Measured on 2026-12-30: 5 of 21 cases pass.** That strict number is the result.
+**Measured on 2026-12-30: 5 of 21 cases pass strictly, 9 of 21 with either start.** Strict means the source is the
+line that reads the input. Either start, Krish's rule since 2026-12-30, also accepts the first call that takes the
+input; `measured.json` pins both (`passed`, `passed_either_start`).
 
 Orion marks calls, so its source is the first call that takes the input, not the line that reads it. That is a
 failure here, and hides the others. A second table, added after the first results had been seen, ignores the line of the
@@ -45,6 +50,7 @@ could not fail its flow check (Express has no SQL in candidate flows).
 
 | Verdict | Meaning |
 |---|---|
+| right_first_call | the source, or the start of the flow, is at the first call that takes the input. Fails the strict score, passes "either start" |
 | other_source_line | the graph has a source, or a flow into the right sink, but on another line. Fails |
 | false_flow | a flow into a sink that no input reaches |
 | wrong_true | an open route is called guarded. The worst outcome |
