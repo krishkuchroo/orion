@@ -39,21 +39,24 @@ class OverlayPlan:
 
 
 # ─────────────────────────────── call roles ───────────────────────────────
-def _name_matches(name: str, hints: tuple[str, ...]) -> bool:
-    """True when a hint's last dotted segment, minus a trailing "(", is this call name (any case)."""
-    name = name.lower()
-    return bool(name) and any(h.rstrip("(").rsplit(".", 1)[-1].lower() == name for h in hints)
+def _names_call(hint: str, name: str, code: str) -> bool:
+    """True when `hint` names this call itself (any case): its last dotted segment, minus a trailing
+    "(", is the call's name. A dotted hint also needs its qualifier in the code, so `needle.get(url)` is
+    not `requests.get`. A hint ending in "." covers every function under it: `validator.isEmail(x)`."""
+    hint, name, code = hint.lower(), name.lower(), code.lower()
+    if not name:
+        return False
+    if hint.endswith("."):
+        return hint + name in code
+    return hint.rstrip("(").rsplit(".", 1)[-1] == name and ("." not in hint or hint in code)
 
 
 def classify_sink(name: str, code: str, hints: dict[str, tuple[str, ...]]) -> tuple[str, str] | None:
     """(category, "name" | "text") for a call that looks like a sink, else None. "name" means the call
-    itself is named by a hint; "text" is pathfind's generous substring match. A dotted hint names a call
-    only with its qualifier in the code: `needle.get(url)` is not `requests.get`. The most severe
-    category wins, and "name" wins a tie."""
-    lowered = code.lower()
-    naming = {c: tuple(h for h in hs if "." not in h or h.lower() in lowered) for c, hs in hints.items()}
+    itself is named by a hint; "text" is pathfind's generous substring match. The most severe category
+    wins, and "name" wins a tie."""
     text = pathfind._classify_sink({"name": name, "code": code}, SimpleNamespace(sink_hints=hints))
-    named = max((c for c, hs in naming.items() if _name_matches(name, hs)),
+    named = max((c for c, hs in hints.items() if any(_names_call(h, name, code) for h in hs)),
                 key=pathfind._severity, default=None)
     if named is not None and (text is None or pathfind._severity(named) >= pathfind._severity(text)):
         return named, "name"
@@ -65,10 +68,11 @@ def _call_props(calls: dict[str, dict], batch: Batch, vocab: RoleVocab) -> list[
                if rtype == "FLOWS_TO" and fk["uid"] == tk["uid"]}
     rows = []
     for uid in sorted(calls):
-        name = calls[uid].get("name") or ""
-        category, match = classify_sink(name, calls[uid].get("code") or "", vocab.sink_hints) or (None, None)
+        name, code = calls[uid].get("name") or "", calls[uid].get("code") or ""
+        category, match = classify_sink(name, code, vocab.sink_hints) or (None, None)
         rows.append({"uid": uid, "is_source": uid in sources, "sink_category": category,
-                     "sink_match": match, "is_sanitizer": _name_matches(name, vocab.sanitizer_hints)})
+                     "sink_match": match,
+                     "is_sanitizer": any(_names_call(h, name, code) for h in vocab.sanitizer_hints)})
     return rows
 
 

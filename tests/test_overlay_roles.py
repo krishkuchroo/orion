@@ -183,6 +183,22 @@ def test_sanitizer_is_a_name_match_only(tmp_path):
     assert {r["uid"]: r["is_sanitizer"] for r in _plan(e, tmp_path).call_props} == {e.uid(inside): False}
 
 
+@pytest.mark.parametrize("name, code, want", [
+    ("clean", "bleach.clean(x)", True),
+    ("clean", "form.clean()", False),
+    ("clean", "Bleach.Clean(x)", True),
+    ("Number", "Number(x)", True),                  # a trailing "(" is not a qualifier
+    ("escape", "anything.escape(x)", True),         # an undotted hint needs none
+    ("isEmail", "validator.isEmail(x)", True),      # "validator." covers all its functions
+    ("isEmail", "form.isEmail(x)", False),
+    ("save", "db.save(validator.trim(x))", False),  # the call itself is not validator's
+])
+def test_dotted_sanitizer_hints_need_their_qualifier(tmp_path, name, code, want):
+    e = Env()
+    e.call(name, code)
+    assert [r["is_sanitizer"] for r in _plan(e, tmp_path).call_props] == [want]
+
+
 def test_method_props_carry_the_end_line():
     plan = overlay.build_plan(BATCH, ENVELOPE, profiles.GENERIC, "/nonexistent")
     assert plan.method_props == [
