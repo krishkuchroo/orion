@@ -85,6 +85,19 @@ def test_overlay_mismatch_is_a_warning_and_is_recorded(build, monkeypatch):
                                                              "overlay edges HAS_TEXT: expected 9, written 8"])
 
 
+def test_a_failed_relink_does_not_cost_the_overlay(build, monkeypatch):
+    steps, events, run = build
+
+    def boom(sid):
+        raise RuntimeError("no links")
+
+    monkeypatch.setattr(findings_store, "relink", boom)
+    run()
+    assert steps[-3:] == [("write", "plan"), "link", ("complete", "complete", [])]
+    [told] = [e for e in events if e["event"] in ("warn", "error")]
+    assert told["event"] == "warn" and "no links" in told["detail"]
+
+
 def test_overlay_can_be_turned_off(build):
     steps, _, run = build
     run(overlay=False)

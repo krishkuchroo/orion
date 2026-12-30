@@ -2,12 +2,14 @@
 
 Each check looks for things that must not exist and counts them, so 0 is good. A check that could not run is a
 failed check. Everything goes through `GraphDB.run_cypher`, so it is read-only, and every query starts from
-this scan's own nodes by label and scan_id, which are indexed.
+this scan's own nodes by label and scan_id, which are indexed. Names and paths come from the scanned repo, so
+details print them with `!r`: no control character reaches the terminal.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from collections import Counter
 from dataclasses import asdict, dataclass
 
@@ -15,6 +17,7 @@ from .graph import overlay_store, scans
 from .graph.schema import NODE_KEY
 
 NO_OVERLAY = "this scan has no overlay; rebuild it with: orion scan <repo>"
+_FAILED_OVERLAY = "this scan's overlay failed to build ({}); rebuild it with: orion scan <repo>"
 METRIC = "calls_without_function"
 _ALL_ROWS = 10**9       # run_cypher returns only the first 50 rows unless told otherwise
 
@@ -40,16 +43,21 @@ def _count(db, scan_id: str, query: str) -> int:
 
 # ─────────────────────────────── the checks: each returns (how many are wrong, detail) ───────────────────────
 def _steps_resolve(db, scan_id: str) -> tuple[int, str]:
-    """The STEP edges of a flow are exactly the calls its `path_uids` lists, in order."""
+    """The STEP edges of a flow are exactly the calls its `path_uids` lists, in order, and it has one STARTS_AT
+    and one ENDS_AT, to its source and its sink."""
+    end = "[(f)-[:{}]->(x) | CASE WHEN x:CpgCall AND x.scan_id = $scan_id THEN x.uid END] AS {}"
     flows = _rows(db, scan_id, "MATCH (f:CandidateFlow {scan_id:$scan_id}) "
                                "OPTIONAL MATCH (f)-[s:STEP]->(c:CpgCall {scan_id:$scan_id}) "
-                               "RETURN f.uid AS uid, f.path_uids AS path_uids, collect({i: s.i, uid: c.uid}) AS steps")
+                               "WITH f, collect({i: s.i, uid: c.uid}) AS steps "
+                               "RETURN f.path_uids AS path_uids, f.source_uid AS source_uid, f.sink_uid AS sink_uid, "
+                               f"steps, {end.format('STARTS_AT', 'starts')}, {end.format('ENDS_AT', 'ends')}")
     wrong = 0
     for f in flows:
         want = Counter(enumerate(json.loads(f["path_uids"])))
         have = Counter((s["i"], s["uid"]) for s in f["steps"] if s["uid"] is not None)
         wrong += max((want - have).total(), (have - want).total())
-    return wrong, f"steps missing or wrong, in {len(flows)} flows"
+        wrong += (f["starts"] != [f["source_uid"]]) + (f["ends"] != [f["sink_uid"]])
+    return wrong, f"steps, starts or ends missing or wrong, in {len(flows)} flows"
 
 
 def _steps_connected(db, scan_id: str) -> tuple[int, str]:
@@ -95,6 +103,8 @@ _TRUTH = (
     "count(CASE r.guarded WHEN 'false' THEN 1 END) AS n_routes_unguarded, "
     "count(CASE r.guarded WHEN 'unknown' THEN 1 END) AS n_routes_guard_unknown",
 )
+_SINKS = ("MATCH (c:CpgCall {scan_id:$scan_id}) WHERE c.sink_match = 'name' "
+          "RETURN c.file_path AS file, c.sink_category AS category, count(*) AS n")
 
 
 def _tally(props: dict) -> Counter:
@@ -109,24 +119,28 @@ def _roll_up(db, scan_id: str) -> tuple[int, str]:
     wrong: list[str] = []
 
     def compare(where: str, says: Counter, truth: Counter, keys) -> None:
-        wrong.extend(f"{where} {k} is {says[k]}, not {truth[k]}" for k in sorted(keys) if says[k] != truth[k])
+        wrong.extend(f"{where!r} {k} is {says[k]}, not {truth[k]}" for k in sorted(keys) if says[k] != truth[k])
 
     truth: dict[str, Counter] = {}
     for query in _TRUTH:
         for row in _rows(db, scan_id, query):
             truth.setdefault(row.pop("file"), Counter()).update(row)
+    for row in _rows(db, scan_id, _SINKS):
+        truth.setdefault(row["file"], Counter())[f"sinks {row['category']}"] += row["n"]
     names = [k for k in overlay_store.OVERLAY_PROPS["CpgFile"] if k.startswith("n_")]
     for row in _rows(db, scan_id, "MATCH (p:CpgFile {scan_id:$scan_id}) RETURN properties(p) AS p"):
         path = row["p"]["file_path"]
-        compare(path, _tally(row["p"]), truth.get(path, Counter()), names)
+        says, holds = _tally(row["p"]), truth.get(path, Counter())
+        compare(path, says, holds, {*names, *(k for k in says | holds if k.startswith("sinks "))})
     for label in ("Folder", "Repo"):
         for row in _rows(db, scan_id, f"MATCH (p:{label} {{scan_id:$scan_id}}) OPTIONAL MATCH (p)-[:CONTAINS]->(c) "
                                       "RETURN properties(p) AS p, [x IN collect(c) | properties(x)] AS inside"):
             says, total = _tally(row["p"]), Counter()
             for child in row["inside"]:
                 total.update(_tally(child))
-            compare(f"{label} {row['p'].get('path', row['p'].get('name'))!r}", says, total, says | total)
-    return len(wrong), "counts that do not add up" + (": " + "; ".join(wrong[:3]) if wrong else "")
+            compare(f"{label} {row['p'].get('path', row['p'].get('name'))}", says, total, says | total)
+    return len(wrong), "counts that do not add up" + (
+        f": {'; '.join(wrong[:3])}; rebuild with: orion scan <repo>" if wrong else "")
 
 
 def _routes(db, scan_id: str) -> tuple[int, str]:
@@ -143,7 +157,8 @@ _CHECKS = (("flow_steps_resolve", _steps_resolve), ("flow_steps_connected", _ste
 
 
 def _overlay_present(db, scan_id: str) -> tuple[Check, bool]:
-    """(the check, whether there is an overlay to look at)."""
+    """(the check, whether there is an overlay to look at). A build that fails clears what it wrote; a partial
+    overlay (mismatches, a failed refresh) still has its Repo node, and is worth looking at."""
     try:
         found = _rows(db, scan_id, "MATCH (r:OrionScan {scan_id:$scan_id}) OPTIONAL MATCH (p:Repo {scan_id:$scan_id}) "
                                    "RETURN r.overlay AS overlay, count(p) AS repos")
@@ -153,6 +168,8 @@ def _overlay_present(db, scan_id: str) -> tuple[Check, bool]:
     if state is None:
         return Check("overlay_present", False, 1, NO_OVERLAY), False
     repos = found[0]["repos"]
+    if state != overlay_store.COMPLETE and not repos:
+        return Check("overlay_present", False, 1, _FAILED_OVERLAY.format(repr(state))), False
     ok = state == overlay_store.COMPLETE and repos == 1
     return Check("overlay_present", ok, int(not ok), f"recorded as {state!r}, with {repos} Repo node(s)"), True
 
@@ -224,8 +241,8 @@ def fingerprint(db, scan_id: str) -> dict:
 
 # ─────────────────────────────── the command ───────────────────────────────
 def render(checks: list[Check]) -> str:
-    if checks[-1].detail == NO_OVERLAY:
-        return NO_OVERLAY
+    if len(checks) == 1:        # there is no overlay to check: say why, not a table
+        return checks[0].detail
     return "\n".join(f"{c.name}: {c.detail}" if c.name == METRIC
                      else f"{'ok' if c.ok else 'FAIL':<4}  {c.name:<22}  {c.count:>5}  {c.detail}" for c in checks)
 
@@ -236,7 +253,11 @@ def main(scan_id: str, *, as_json: bool = False, as_fingerprint: bool = False) -
     db = graphdb.GraphDB()
     try:
         if as_fingerprint:
-            print(json.dumps(fingerprint(db, scan_id), indent=2))
+            found = fingerprint(db, scan_id)
+            if not any(found["nodes"].values()):
+                print(f"orion check: no scan {scan_id} in the graph", file=sys.stderr)
+                return 1
+            print(json.dumps(found, indent=2))
             return 0
         checks = run_checks(db, scan_id)
     finally:

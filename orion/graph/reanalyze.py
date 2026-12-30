@@ -72,8 +72,9 @@ def _check(scan_id: str, engine: str | None) -> dict:
 
 def reanalyze(scan_id: str, engine: str | None = None) -> dict:
     """Replace `scan_id`'s CandidateFlows with a fresh pathfind over its persisted call graph.
-    Returns {"scan_id", "profile", "removed", "written", "pathfind", "overlay"}; "overlay" is the
-    overlay's status, which starts "error:" when it is not up to date with the new flows."""
+    Returns {"scan_id", "profile", "removed", "written", "pathfind", "overlay", "relink_error"};
+    "overlay" is the overlay's status, which starts "error:" when it is not up to date with the new flows, and
+    "relink_error" is why findings could not be linked to them, or None."""
     rec = _check(scan_id, engine)
     profile = profile_named(rec.get("profile") or "")
     driver = GraphDatabase.driver(config.NEO4J_URI, auth=config.NEO4J_AUTH)
@@ -92,10 +93,14 @@ def reanalyze(scan_id: str, engine: str | None = None) -> dict:
                        "CandidateFlow": written["counts"].get("CandidateFlow", {}).get("written", 0)}
     counts["mismatches"] = counts.get("mismatches", []) + written["mismatches"]
     counts["precompute"] = {**counts.get("precompute", {}), "pathfind": summary}
-    findings_store.relink(scan_id)      # they pointed at the flows just replaced
+    relink_error = None
+    try:
+        findings_store.relink(scan_id)      # they pointed at the flows just replaced
+    except Exception as exc:  # noqa: BLE001 -- the flows are good; do not leave the scan "building"
+        relink_error = f"{type(exc).__name__}: {exc}"
     overlay, mismatches = overlay_store.redo(scan_id, "refresh_flows")
     counts["mismatches"] += [f"overlay {m}" for m in mismatches]
     scans.mark_complete(scan_id, counts, reanalyzed_at=scans._now())
     return {"scan_id": scan_id, "profile": profile.name, "removed": removed,
             "written": counts["nodes"]["CandidateFlow"], "pathfind": summary,
-            "overlay": overlay}
+            "overlay": overlay, "relink_error": relink_error}

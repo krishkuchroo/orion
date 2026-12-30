@@ -374,7 +374,7 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
     # ---- findings in the graph: a copy of verdicts.json that can be queried ----
     from .graph import findings_store
     try:
-        findings_store.write(scan_id, Path(run_dir).name, getattr(args, "engine", "claude"), verdicts)
+        findings_store.write(scan_id, Path(run_dir).resolve().name, getattr(args, "engine", "claude"), verdicts)
     except Exception as exc:  # noqa: BLE001 -- verdicts.json is the record; the graph copy is best-effort
         on_event(_event("report", "error", detail=f"findings were not written to the graph: {exc}"))
     # ---- end findings ----
@@ -451,9 +451,10 @@ def _build_parser() -> argparse.ArgumentParser:
     # ---- check ----------------------------------------------------------------------------------
     chk = sub.add_parser("check", help="check that a scan's graph holds together (exit 1 when it does not)")
     chk.add_argument("--scan-id", dest="scan_id", required=True)
-    chk.add_argument("--json", dest="as_json", action="store_true", help="print the checks as JSON")
-    chk.add_argument("--fingerprint", action="store_true",
-                     help="print counts and digests as JSON instead, to compare two builds of one commit")
+    chk_out = chk.add_mutually_exclusive_group()
+    chk_out.add_argument("--json", dest="as_json", action="store_true", help="print the checks as JSON")
+    chk_out.add_argument("--fingerprint", action="store_true",
+                         help="print counts and digests as JSON instead, to compare two builds of one commit")
     # ---- end check ------------------------------------------------------------------------------
 
     # ---- agent: model + doctor ------------------------------------------------------------------
@@ -524,6 +525,8 @@ def _run_reanalyze(args: argparse.Namespace) -> int:
           f"{out['written']} written ({pf['sources']} sources, {pf['sinks']} sink hits)")
     # ---- overlay ----
     from .graph import overlay_store
+    if out["relink_error"]:
+        print(f"orion reanalyze: findings were not linked to the new flows: {out['relink_error']}", file=sys.stderr)
     if out["overlay"].startswith("error:"):
         cure = "run it again" if overlay_store.can_redo(out["overlay"]) else "rebuild with: orion scan <repo>"
         print(f"orion reanalyze: the overlay was not refreshed ({out['overlay']}); {cure}", file=sys.stderr)

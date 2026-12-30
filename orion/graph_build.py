@@ -97,7 +97,6 @@ def _write_overlay(scan_id: str, make_plan, on_event: OnEvent | None) -> tuple[s
 
     def run() -> dict:
         overlay_store.clear(scan_id)
-        findings_store.relink(scan_id)      # findings outlive the nodes persist just replaced
         if make_plan is None:
             return {}
         mismatches.extend(overlay_store.write(make_plan())["mismatches"])
@@ -272,6 +271,11 @@ def build(repo_path: str, language: str | None = None,
         th.join()
     else:
         summary, _ = _timed(on_event, "persist", lambda: persist.persist(batch))
+    try:
+        findings_store.relink(scan_id)      # findings outlive the nodes persist just replaced
+    except Exception as exc:  # noqa: BLE001 -- links are a convenience; the build goes on
+        if on_event is not None:
+            on_event(_event("build", "warn", detail=f"earlier findings were not linked to the new graph: {exc}"))
     make_plan = (lambda: overlay_plan.build_plan(batch, envelope, profile, repo_path)) if overlay else None
     overlay_status, overlay_mismatches = _write_overlay(scan_id, make_plan, on_event)
     counts = _record_counts(summary, reachability=reach, centrality=cent, pathfind=flows)

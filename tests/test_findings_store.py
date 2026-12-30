@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -44,7 +45,7 @@ def test_a_location_in_prose_counts_only_when_the_scan_knows_the_file():
 
 
 # ─────────────────────────────── the scan command ───────────────────────────────
-def _scan(monkeypatch, tmp_path, write):
+def _scan(monkeypatch, tmp_path, write, run_dir=None):
     import orion.discover as discover
     import orion.verify as verify
     monkeypatch.chdir(tmp_path)
@@ -52,7 +53,7 @@ def _scan(monkeypatch, tmp_path, write):
     monkeypatch.setattr(discover, "discover", lambda *a, **k: [_fake_lead()])
     monkeypatch.setattr(verify, "verify_all", lambda scan_id, leads, *a: [Verdict(x, "CONFIRM", "r") for x in leads])
     monkeypatch.setattr(findings_store, "write", write)
-    run_dir = tmp_path / "runs" / "run-7"
+    run_dir = run_dir or tmp_path / "runs" / "run-7"
     rc = cli.main(["scan", str(_repo(tmp_path)), "--scan-id", "prebuilt", "--quiet", "--run-dir", str(run_dir)])
     assert (run_dir / "verdicts.json").exists()
     return rc, [e for e in events if (e["phase"], e["event"]) == ("report", "error")]
@@ -63,6 +64,12 @@ def test_scan_writes_its_findings(monkeypatch, tmp_path):
     assert _scan(monkeypatch, tmp_path, lambda *a: seen.append(a) or 1) == (0, [])
     [(scan_id, run_id, engine, verdicts)] = seen
     assert (scan_id, run_id, engine, [v.decision for v in verdicts]) == ("prebuilt", "run-7", "claude", ["CONFIRM"])
+
+
+def test_the_run_id_is_a_name_even_for_the_current_directory(monkeypatch, tmp_path):
+    seen = []
+    _scan(monkeypatch, tmp_path, lambda *a: seen.append(a[1]) or 1, run_dir=Path("."))
+    assert seen == [tmp_path.resolve().name]
 
 
 def test_scan_survives_findings_that_cannot_be_written(monkeypatch, tmp_path):
@@ -89,7 +96,6 @@ def test_write_links_and_repeats(small, neo4j_driver, scan_ids, tmp_path):  # no
                 _verdict(2, source_uid=foreign, sink_uid=foreign), _verdict(3, sink_uid=flow["t"])]
     want = [{"n": 0, "about": flow["uid"], "at": flow["t"]}, {"n": 1, "about": None, "at": None},
             {"n": 2, "about": None, "at": None}, {"n": 3, "about": None, "at": flow["t"]}]
-    assert findings_store.write(sid, "r1", "claude", []) == 0
     assert findings_store.write(sid, "r1", "claude", verdicts) == 4
     first = _q(neo4j_driver, "MATCH (f:Finding {scan_id:$sid}) RETURN properties(f) AS p ORDER BY f.n", sid=sid)
     assert (first[1]["p"]["file"], first[1]["p"]["line"]) == ("a.js", 4)
@@ -99,6 +105,13 @@ def test_write_links_and_repeats(small, neo4j_driver, scan_ids, tmp_path):  # no
     assert _links(neo4j_driver, sid) == want
     assert findings_store.write(sid, "r2", "claude", verdicts[:1]) == 1
     assert len(_links(neo4j_driver, sid)) == 5
+
+    # A run stored again with other verdicts leaves nothing of the old ones, and other runs alone.
+    assert findings_store.write(sid, "r1", "claude", [_verdict(0, "now without a flow")]) == 1
+    assert _links(neo4j_driver, sid) == [{"n": 0, "about": None, "at": None}, want[0]] or \
+        _links(neo4j_driver, sid) == [want[0], {"n": 0, "about": None, "at": None}]
+    assert findings_store.write(sid, "r1", "claude", []) == 0
+    assert _links(neo4j_driver, sid) == want[:1]
     assert _q(neo4j_driver, "MATCH (f:Finding {scan_id:$sid}) RETURN count(f) AS n", sid=other) == [{"n": 0}]
 
 
@@ -122,3 +135,17 @@ def test_findings_are_linked_again_after(live_neo4j_writes, neo4j_driver, scan_i
     assert findings_store.relink(sid) == 0          # nothing left to add
     if how != "build without overlay":
         assert overlay_store.status(sid) == "complete"
+
+
+def test_reanalyze_survives_a_failed_relink(live_neo4j_writes, neo4j_driver, scan_ids, repo, monkeypatch, capsys):  # noqa: F811
+    from orion.graph import scans
+    sid = scan_ids()
+    graph_build.build(repo, "jssrc", stream=False, scan_id=sid)
+
+    def boom(scan_id):
+        raise RuntimeError("no links")
+
+    monkeypatch.setattr(findings_store, "relink", boom)
+    assert cli.main(["reanalyze", "--scan-id", sid]) == 0
+    assert scans.get_record(sid)["status"] == "complete" and overlay_store.status(sid) == "complete"
+    assert "no links" in capsys.readouterr().err
