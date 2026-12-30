@@ -5,14 +5,14 @@
 separate, add-only stage: it never changes the batch, and it never talks to a database.
 
   level 0  parameters, method end lines, the provenance of each FLOWS_TO edge
-  level 1  call roles (source / sink / sanitizer), entry-point routes, and guards
+  level 1  call roles (source / sink / sanitizer), Route nodes, entry-point routes, and guards
   flows    what each CandidateFlow starts at, ends at and passes through
   zoom     Repo and Folder nodes, and counts that roll up from functions to the repo
 
-Guards are evidence, not a verdict. `EntryPoint.guarded` is "true" when a route registration that
-names the handler also names a guard, "false" when it names none, and "unknown" when no registration could
-be tied to the entry point or something on it may be a guard we do not know. With several registrations,
-one open way in makes it "false". What is missing is never reported as "false".
+Guards are evidence, not a verdict. `Route.guarded` is "true" when the registration names a guard, "false"
+when it names none, and "unknown" when something on it may be a guard we do not know. `EntryPoint.guarded`
+combines the registrations tied to that function: one open way in makes it "false", and none at all makes
+it "unknown". What is missing is never reported as "false".
 """
 from __future__ import annotations
 
@@ -158,7 +158,8 @@ def _skip_regex(text: str, i: int) -> int:
 
 def _skip_group(text: str, i: int, js: bool, depth: int = 0) -> tuple[int, list[int]]:
     """(index after the bracket group opening at `i`, positions of the group's own commas); index -1
-    when the brackets do not balance. Strings are skipped; in JS so are comments and regexes."""
+    when the brackets do not balance, with the commas seen before the text ran out. Strings are skipped;
+    in JS so are comments and regexes."""
     stack, commas, last = [_CLOSER[text[i]]], [], text[i]
     i += 1
     while i < len(text):
@@ -166,13 +167,13 @@ def _skip_group(text: str, i: int, js: bool, depth: int = 0) -> tuple[int, list[
         if js and text.startswith(("//", "/*"), i):
             end = text.find("\n" if text[i + 1] == "/" else "*/", i + 2)
             if end < 0:
-                return -1, []
+                return -1, commas
             i = end + (1 if text[i + 1] == "/" else 2)
             continue
         if c in "'\"" or (js and c == "`") or (js and c == "/" and last in _REGEX_MAY_FOLLOW):
             i = _skip_regex(text, i) if c == "/" else _skip_quoted(text, i, depth)
             if i < 0:
-                return -1, []
+                return -1, commas
             last = c
             continue
         if c in _CLOSER:
@@ -187,7 +188,7 @@ def _skip_group(text: str, i: int, js: bool, depth: int = 0) -> tuple[int, list[
         if not c.isspace():
             last = c
         i += 1
-    return -1, []
+    return -1, commas
 
 
 def _split_group(text: str, i: int, js: bool) -> tuple[int, list[str]]:
@@ -222,6 +223,30 @@ def _split_call(code: str, js: bool) -> tuple[str, list[str]] | None:
     return found[:2] if found is not None and found[2] == len(code) else None
 
 
+def _cut_call(code: str) -> tuple[str, list[str]] | None:
+    """`recv.f(a, b, (req) => { par...` -> ("recv.f", ["a", "b"]): the arguments that are whole in JS call
+    text the frontend cut off (it ends in "..."). None when the text was not cut inside a call."""
+    if not code.endswith("..."):
+        return None
+    i = 0
+    while i < len(code):
+        c = code[i]
+        if c in _CLOSER:
+            end, commas = _skip_group(code, i, True)
+            if end < 0:
+                cuts = [i, *commas]
+                return None if c != "(" else (
+                    code[:i].strip(), [code[a + 1:b].strip() for a, b in zip(cuts, cuts[1:])])
+            i = end
+        elif c in "'\"`":
+            i = _skip_quoted(code, i)
+            if i < 0:
+                return None
+        else:
+            i += 1
+    return None
+
+
 def _first_string(text: str) -> str | None:
     """The raw contents of the first string or template literal in `text`."""
     m = _STRING.search(text)
@@ -247,13 +272,18 @@ def _callee(expr: str) -> str:
 _TOKEN = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 
 
+def _tokens(name: str) -> list[str]:
+    """The words of a camelCase, snake_case or dotted name, lower-cased."""
+    return [t.lower() for t in _TOKEN.findall(name)]
+
+
 def _names_guard(expr: str, words: tuple[str, ...]) -> bool:
     """True when a guard word appears whole in the callee's name, whatever its case style: "loggedin" is in
     `isLoggedIn` and "login_required" in `loginRequired`, but "auth" is not in `loadAuthor`. The word may be
     a plural or a past form (`checkPermissions`). Arguments and strings are never read."""
     forms = {re.sub(r"[^a-z0-9]", "", w.lower()) + end for w in words for end in ("", "s", "d", "ed")}
     longest = max(map(len, forms), default=0)
-    tokens = [t.lower() for t in _TOKEN.findall(_callee(expr))]
+    tokens = _tokens(_callee(expr))
     for i in range(len(tokens)):
         run = ""
         for token in tokens[i:]:
@@ -267,6 +297,8 @@ def _names_guard(expr: str, words: tuple[str, ...]) -> bool:
 
 # ─────────────────────────────── routes and guards ───────────────────────────────
 _HTTP_VERBS = frozenset({"get", "post", "put", "delete", "patch"})
+_ROUTER_WORDS = frozenset({"app", "router", "routes", "server", "express"})
+_PROPERTY = re.compile(r"[\w$.]+\.([\w$]+)\s*=\s*")
 _FUNCTION_TEXT = re.compile(r"(?:async\s+)?def\s+\w+\(")
 _DECORATED = re.compile(r"(\w+) = .*\b(?:async\s+)?def \1\(", re.DOTALL)
 
@@ -303,7 +335,9 @@ def combine_guarded(values) -> str:
 
 @dataclass(frozen=True)
 class _Registration:
-    """One route registration: what it serves, what guards it, and the function it calls, if known."""
+    """One route registration: what it serves, what guards it, and the function it calls, if known.
+    `code` is its source text, for the uid."""
+    code: str
     file_path: str
     line: int
     column: int
@@ -367,7 +401,7 @@ def _peel(text: str, file_path: str, line_of) -> tuple[_Chain, str]:
 
 
 class _Routes:
-    """Reads the route registrations of every active guard pack."""
+    """Reads the route registrations of every active guard pack, and finds their handlers."""
 
     def __init__(self, calls: dict[str, dict], methods: dict[str, dict], entries: set[str],
                  sites: dict[str, dict]) -> None:
@@ -375,33 +409,60 @@ class _Routes:
         self.by_name: dict[str, list[str]] = {}
         for full in sorted(entries):
             self.by_name.setdefault(methods[full].get("name") or "", []).append(full)
+        self.by_property = self._properties()
+
+    def _properties(self) -> dict[str, set[str | None]]:
+        """Property name -> the unnamed functions assigned to it: `this.show = (req, res) => {...}`. Joern
+        calls such a function `<lambda>N`, so the name is only in the assignment, which is on the function's
+        own line. None stands for a function that could not be told from others on its line."""
+        unnamed: dict[tuple, list[str]] = {}
+        for full in sorted(self.methods):
+            m = self.methods[full]
+            if (m.get("name") or "").startswith("<lambda"):
+                unnamed.setdefault((m.get("file_path"), m.get("line")), []).append(full)
+        out: dict[str, set[str | None]] = {}
+        for c in self.calls.values():
+            m = _PROPERTY.match(c["code"]) if c["name"] == "<operator>.assignment" else None
+            if m is None or not _INLINE_FUNCTION.match(c["code"], m.end()):
+                continue
+            here = unnamed.get((c["file_path"], c["line"]))
+            if here is None:
+                continue        # the function has a name of its own: by_name knows it
+            outer = min(here, key=len)      # functions inside it carry its full name as a prefix
+            alone = all(f == outer or f.startswith(outer + ":") for f in here)
+            out.setdefault(m.group(1), set()).add(outer if alone else None)
+        return out
 
     def registrations(self, packs: tuple[GuardPack, ...],
                       annotations: dict[str, list[str]]) -> list[_Registration]:
-        """Every registration tied to an entry-point function."""
-        out: list[_Registration] = []
+        """Every registration, tied to a handler or not, in a stable order."""
+        out: set[_Registration] = set()
         decorators = self._decorators() if any(p.kind == "decorator" for p in packs) else {}
         for pack in packs:
             if pack.kind == "annotation":
-                out += self._annotated(pack, annotations)
-                continue
-            read = self._middleware_call if pack.kind == "middleware" else self._path_call
-            for uid in sorted(self.calls):
-                if self.calls[uid].get("name") in pack.route_names:
-                    r = read(pack, self.calls[uid], self.sites.get(uid), decorators)
-                    if r is not None:
-                        out.append(r)
-            if pack.kind == "decorator":
-                out += self._route_decorators(pack, decorators)
-        return sorted((r for r in out if r.handler in self.entries), key=_Registration.order)
+                out.update(self._annotated(pack, annotations))
+            elif pack.kind == "middleware" or pack.name == "django":
+                read = self._middleware_call if pack.kind == "middleware" else self._path_call
+                for uid in sorted(self.calls):
+                    if self.calls[uid].get("name") in pack.route_names:
+                        r = read(pack, self.calls[uid], self.sites.get(uid), decorators)
+                        if r is not None:
+                            out.add(r)
+            else:
+                out.update(self._route_decorators(pack, decorators))
+        return sorted(out, key=_Registration.order)
 
     def _resolve(self, expr: str, file_path: str) -> str | None:
-        """The one entry-point function a handler expression names, else None. Never a guess: only a bare
-        name may be settled by being the one in the calling file; `users.index` lives somewhere else."""
+        """The one function a handler expression names, else None. Never a guess. `users.index` may be an
+        entry point called `index` or an unnamed function assigned to a property `index`, wherever they
+        are; a bare name is an entry point, and may be settled by being the one in the calling file."""
         if not _DOTTED.fullmatch(expr):
             return None
-        found = self.by_name.get(_last_segment(expr), [])
-        if len(found) != 1 and "." not in expr:
+        name = _last_segment(expr)
+        found: list[str | None] = list(self.by_name.get(name, ()))
+        if "." in expr:
+            found += self.by_property.get(name, ())
+        elif len(found) != 1:
             found = [f for f in found if self.methods[f].get("file_path") == file_path]
         return found[0] if len(found) == 1 else None
 
@@ -409,14 +470,16 @@ class _Routes:
         """The handler's full name. The callback site names it exactly when the handler expression is the
         site's last function; an inline middleware before some other expression is not the handler."""
         if site is not None and (expr == site["arg_names"][-1] or _INLINE_FUNCTION.match(expr)):
-            return site["method_refs"][-1]
+            full = site["method_refs"][-1]
+            return full if full in self.methods else None
         return self._resolve(expr, call["file_path"])
 
     def _middleware_call(self, pack: GuardPack, call: dict, site: dict | None,
                          _decorators) -> _Registration | None:
         """`app.get("/x", isAuth, handler)`: every argument between the path and the handler runs first."""
-        split = _split_call(call["code"], js=True)
-        if split is None:       # cut off: the handler is not in sight
+        whole = _split_call(call["code"], js=True)
+        split = whole or _cut_call(call["code"])
+        if split is None or _last_segment(split[0]) != call["name"]:
             return None
         head, args = split
         receiver = head.rpartition(".")[0]
@@ -429,28 +492,46 @@ class _Routes:
             path = args.pop(0)
         if path is None:        # `app.use(mw)` installs middleware; it is not a route
             return None
-        if call["name"] != "use" and not str(call.get("method_full_name")).startswith("express"):
-            # `get` is also a cache's or an HTTP client's method: ask for something that is a route path.
-            text = _first_string(path)
-            if not (path.startswith("/") or (
-                    text is not None and (text == "" or text.startswith(("/", "*", "${"))))):
-                return None
         flat: list[str] = []
         for arg in args:
             flat += _split_group(arg, 0, True)[1] if arg.startswith("[") else [arg]
-        if not flat:
+        expr = None             # stays None when the text was cut off: the handler is not in sight
+        if whole is not None:
+            if not flat or flat[-1].startswith("{") or _is_literal(flat[-1]):
+                return None     # `app.get("title")`, `client.get("/x", {...})`: nothing here handles a request
+            expr = flat.pop()
+        handler = None if expr is None else self._handler(expr, call, site)
+        if not self._is_route_call(call, path, receiver, handler):
             return None
-        expr = flat.pop()
-        handler = self._handler(expr, call, site)
-        inline = [] if site is None else [
-            n for n, full in zip(site["arg_names"], site["method_refs"]) if full != handler]
-        # An inline function's body is not its name: the callback site names it.
+        understood = expr is not None and not any(a.startswith("...") for a in flat)
+        # An inline function's body is not its name: the callback site names it, in argument order.
+        inline = sum(1 for a in flat if _INLINE_FUNCTION.match(a))
         named = [a for a in flat if not _is_literal(a) and not _INLINE_FUNCTION.match(a)]
+        if inline and site is not None:
+            named += [n for n in site["arg_names"] if n not in named and n != expr][:inline]
+        if handler is None and expr is not None and not _INLINE_FUNCTION.match(expr):
+            if not _DOTTED.fullmatch(expr):
+                named.append(expr)      # `requireAuth(ctl.show)` guards; any other wrapper may
+                understood = False
+            elif call["name"] == "use":
+                understood = False      # a mounted router: its own routes may be guarded
         guards = [_Guard(pack.kind, " ".join(n.split()), call["file_path"], call["line"])
-                  for n in named + inline if _names_guard(n, pack.guard_names)]
-        return _Registration(call["file_path"], call["line"], call["column"],
+                  for n in named if _names_guard(n, pack.guard_names)]
+        return _Registration(call["code"], call["file_path"], call["line"], call["column"],
                              None if path.startswith("/") else _first_string(path), _http_method(call["name"]),
-                             tuple(dict.fromkeys(guards)), not any(a.startswith("...") for a in flat), handler)
+                             tuple(dict.fromkeys(guards)), understood, handler)
+
+    def _is_route_call(self, call: dict, path: str, receiver: str, handler: str | None) -> bool:
+        """`get` is also a cache's or an HTTP client's method. A route call is typed as Express's, or it has
+        something that is a route path and either a receiver named like an app or a router, or a handler that
+        is an entry point."""
+        if str(call.get("method_full_name")).startswith("express"):
+            return True
+        text = _first_string(path)
+        if call["name"] != "use" and not path.startswith("/") and (
+                text is None or (text != "" and not text.startswith(("/", "*", "${")))):
+            return False
+        return handler in self.entries or not _ROUTER_WORDS.isdisjoint(_tokens(_callee(receiver)))
 
     # Joern's Python frontend writes a decorated function as `f = deco(app.route("/x")(def f(...)))`, an
     # assignment on the function's own line, with one CALL per decorator on the decorator's own line.
@@ -484,14 +565,14 @@ class _Routes:
         plain = [a for a in rest if not _KEYWORD_ARG.match(a)]
         views = [a[m.end():] for a in rest if (m := _KEYWORD_ARG.match(a)) and m.group(1) == "view"]
         view = next(iter(plain + views), None)
-        if view is None:
-            return None
+        if view is None or _PY_STRING.match(view) or _last_segment(_callee(view)) == "include":
+            return None         # not a view, or a list of routes kept elsewhere
         wrappers, expr = _peel(view, call["file_path"], lambda _: call["line"])
         # Past a wrapper we do not know, the view is not claimed either.
         handler = self._handler(expr, call, site) if wrappers.understood(pack) else None
         chain = _Chain(wrappers.items + decorators.get(handler, _Chain()).items,
                        wrappers.complete and handler is not None and decorators.get(handler, _Chain()).complete)
-        return _Registration(call["file_path"], call["line"], call["column"], _first_string(route),
+        return _Registration(call["code"], call["file_path"], call["line"], call["column"], _first_string(route),
                              _http_method(call["name"]), chain.guards(pack), chain.understood(pack), handler)
 
     def _route_decorators(self, pack: GuardPack, decorators: dict[str, _Chain]) -> list[_Registration]:
@@ -504,7 +585,7 @@ class _Routes:
                 name = _last_segment(d.name)
                 if name in pack.route_names and split is not None and split[1] and _PY_STRING.match(split[1][0]):
                     below = _Chain(chain.items[i + 1:], chain.complete)
-                    out.append(_Registration(d.file_path, d.line, 0, _first_string(split[1][0]),
+                    out.append(_Registration(d.head, d.file_path, d.line, 0, _first_string(split[1][0]),
                                              _http_method(name), below.guards(pack), below.understood(pack), full))
         return out
 
@@ -515,36 +596,62 @@ class _Routes:
             path, line = self.methods[full].get("file_path") or "<unknown>", self.methods[full].get("line") or 0
             guards = tuple(_Guard(pack.kind, a, path, line)
                            for a in annotations[full] if _names_guard(a, pack.guard_names))
-            out += [_Registration(path, line, 0, None, _http_method(a.removesuffix("Mapping")), guards, True, full)
+            out += [_Registration(f"{full} {a}", path, line, 0, None, _http_method(a.removesuffix("Mapping")), guards, True, full)
                     for a in annotations[full] if a in pack.route_names]
         return out
 
 
-def _emit_guards(out: Batch, entry_uid: dict[str, str], registrations: list[_Registration]) -> list[dict]:
-    """Emit Guard nodes and GUARDS edges; return the EntryPoint rows. An entry point's route and method are
-    those of the first registration that has its `guarded` value, so the row is true as written."""
-    by_entry: dict[str, list[_Registration]] = {}
+def _emit_routes(out: Batch, registrations: list[_Registration]) -> None:
+    """Emit one Route per registration, with HANDLED_BY to its handler when that is known."""
+    rows: dict[str, _Registration] = {}
     for r in registrations:
-        by_entry.setdefault(r.handler, []).append(r)
+        rows.setdefault(_route_uid(out.scan_id, r), r)
+    for uid in sorted(rows):
+        r = rows[uid]
+        out.emit_node("Route", {"uid": uid, "http_method": r.http_method, "route": r.route,
+                                "guarded": r.guarded, "file_path": r.file_path, "line": r.line})
+    for uid in sorted(rows):
+        if rows[uid].handler is not None:
+            out.emit_edge("HANDLED_BY", "Route", {"uid": uid}, "CpgMethod", {"full_name": rows[uid].handler})
+
+
+def _route_uid(scan_id: str, r: _Registration) -> str:
+    return synthesize_uid(scan_id, "ROUTE", r.file_path, r.line, r.column, r.code)
+
+
+def _emit_guards(out: Batch, registrations: list[_Registration], entry_uid: dict[str, str]) -> None:
+    """Emit each Guard once, with GUARDS to every Route it is on and to the EntryPoint behind it."""
     nodes: dict[str, _Guard] = {}
-    links: set[tuple[str, str]] = set()
-    rows = []
-    for full, uid in entry_uid.items():
-        found = by_entry.get(full, [])
-        for g in (g for r in found for g in r.guards):
+    links: set[tuple[str, str, str]] = set()
+    for r in registrations:
+        for g in r.guards:
             guard_uid = synthesize_uid(out.scan_id, "GUARD", g.file_path, g.line, 0, g.name)
             nodes.setdefault(guard_uid, g)
-            links.add((guard_uid, uid))
-        guarded = combine_guarded(r.guarded for r in found)
-        first = next((r for r in found if r.guarded == guarded), None)
-        rows.append({"uid": uid, "http_method": first and first.http_method,
-                     "route": first and first.route, "guarded": guarded})
+            links.add((guard_uid, "Route", _route_uid(out.scan_id, r)))
+            if r.handler in entry_uid:
+                links.add((guard_uid, "EntryPoint", entry_uid[r.handler]))
     for uid in sorted(nodes):
         g = nodes[uid]
         out.emit_node("Guard", {"uid": uid, "kind": g.kind, "name": g.name,
                                 "file_path": g.file_path, "line": g.line})
-    for guard_uid, uid in sorted(links):
-        out.emit_edge("GUARDS", "Guard", {"uid": guard_uid}, "EntryPoint", {"uid": uid})
+    for guard_uid, label, uid in sorted(links):
+        out.emit_edge("GUARDS", "Guard", {"uid": guard_uid}, label, {"uid": uid})
+
+
+def _entry_props(entry_uid: dict[str, str], registrations: list[_Registration]) -> list[dict]:
+    """The EntryPoint rows. An entry point's route and method are those of the first registration that has
+    its `guarded` value, so the row is true as written."""
+    by_handler: dict[str, list[_Registration]] = {}
+    for r in registrations:
+        if r.handler in entry_uid:
+            by_handler.setdefault(r.handler, []).append(r)
+    rows = []
+    for full, uid in entry_uid.items():
+        found = by_handler.get(full, [])
+        guarded = combine_guarded(r.guarded for r in found)
+        first = next((r for r in found if r.guarded == guarded), None)
+        rows.append({"uid": uid, "http_method": first and first.http_method,
+                     "route": first and first.route, "guarded": guarded})
     return sorted(rows, key=lambda r: r["uid"])
 
 
@@ -552,8 +659,8 @@ def _emit_guards(out: Batch, entry_uid: dict[str, str], registrations: list[_Reg
 def flow_level(flows: list[dict], call_props: dict[str, dict],
                entry_of: dict[str, dict]) -> tuple[list[dict], list[tuple]]:
     """(flow_props, edges) for candidate flows `{"uid", "source_uid", "sink_uid", "path_uids": [..]}`.
-    `call_props` holds the call roles by call uid; `entry_of` maps a source call uid to the props of the
-    entry point whose function contains it.
+    `call_props` holds the call roles by call uid; `entry_of` maps a source call uid to props with the
+    `guarded` of the function that contains it: build it with `entry_of_calls`, in a refresh too.
 
     Plain dicts in and out, so a build and a refresh from the graph share it. The edges have the shape
     of `schema.Batch.edges` but carry no scan_id: pass them through `Batch.emit_edge(*edge)`, which stamps
@@ -582,21 +689,33 @@ def _batch_flows(batch: Batch) -> list[dict]:
             for label, p in batch.nodes if label == "CandidateFlow"]
 
 
-def _entry_of(batch: Batch, entry_uid: dict[str, str], entry_props: list[dict]) -> dict[str, dict]:
-    """Call uid -> the props of the entry point whose function contains the call."""
-    by_uid = {row["uid"]: row for row in entry_props}
-    held = sorted((fk["full_name"], tk["uid"]) for rtype, _, fk, _, tk, _ in batch.edges
-                  if rtype == "CONTAINS_CALL" and fk["full_name"] in entry_uid)
+def entry_of_calls(contains, entries: dict[str, dict], handled) -> dict[str, dict]:
+    """`flow_level`'s `entry_of`: call uid -> props with the `guarded` of the function holding the call. The
+    routes a function handles come first; one without routes uses its entry point.
+
+      contains  (method full_name, call uid) pairs, from CONTAINS_CALL
+      entries   method full_name -> the props of its EntryPoint
+      handled   (method full_name, Route.guarded) pairs, one per HANDLED_BY edge
+
+    A build and a refresh from the graph must both use this, so they agree on every flow."""
+    states: dict[str, list[str]] = {}
+    for full, guarded in handled:
+        states.setdefault(full, []).append(guarded)
     out: dict[str, dict] = {}
-    for full, call in held:
-        out.setdefault(call, by_uid[entry_uid[full]])
+    for full, call in sorted((f, c) for f, c in contains if f in states or f in entries):
+        props = dict(entries.get(full, {}))
+        if full in states:
+            props["guarded"] = combine_guarded(states[full])
+        out.setdefault(call, props)
     return out
 
 
 # ─────────────────────────────── zoom levels ───────────────────────────────
 SUMMARY_TEMPLATE = ("{n_functions} functions, {n_entry_points} entry points ({n_unguarded} unguarded, "
                     "{n_guard_unknown} unknown), {n_sinks} sinks, {n_flows} flows")
-_COUNTS = ("n_functions", "n_entry_points", "n_unguarded", "n_guard_unknown", "n_sources", "n_sinks", "n_flows")
+ROUTES_CLAUSE = ", {n_routes} routes ({n_routes_unguarded} unguarded, {n_routes_guard_unknown} unknown)"
+_COUNTS = ("n_functions", "n_entry_points", "n_unguarded", "n_guard_unknown", "n_sources", "n_sinks", "n_flows",
+           "n_routes", "n_routes_unguarded", "n_routes_guard_unknown")
 
 
 @dataclass
@@ -610,8 +729,10 @@ class _Tally:
 
     def props(self) -> dict:
         counts = {k: self.counts[k] for k in _COUNTS}
-        return {**counts, "sink_counts": json.dumps(self.sinks, sort_keys=True),
-                "summary": SUMMARY_TEMPLATE.format(**counts)}
+        summary = SUMMARY_TEMPLATE.format(**counts)
+        if counts["n_routes"]:
+            summary += ROUTES_CLAUSE.format(**counts)
+        return {**counts, "sink_counts": json.dumps(self.sinks, sort_keys=True), "summary": summary}
 
 
 def _relative(path: str, roots: tuple[str, ...]) -> str:
@@ -626,9 +747,11 @@ def _relative(path: str, roots: tuple[str, ...]) -> str:
 
 def _tally(batch: Batch, calls: dict[str, dict], methods: dict[str, dict], call_props: list[dict],
            entry_uid: dict[str, str], entry_props: list[dict],
-           flows: list[dict]) -> tuple[dict[str, _Tally], dict[str, _Tally]]:
+           flows: list[dict],
+           registrations: list[_Registration]) -> tuple[dict[str, _Tally], dict[str, _Tally]]:
     """(by function full name, by file path). A call counts at its function and at its own file, so one
-    outside every function still counts at the file; a flow counts where its sink is."""
+    outside every function still counts at the file; a flow counts where its sink is. A route counts at the
+    file that registers it and at the function that handles it."""
     holders: dict[str, set[str]] = {}
     for rtype, _, fk, _, tk, _ in batch.edges:
         if rtype == "CONTAINS_CALL":
@@ -663,6 +786,12 @@ def _tally(batch: Batch, calls: dict[str, dict], methods: dict[str, dict], call_
     for f in flows:
         if f["sink_uid"] in calls:
             at_call(f["sink_uid"], _Tally(Counter(n_flows=1)))
+    for r in {_route_uid(batch.scan_id, r): r for r in reversed(registrations)}.values():
+        one = _Tally(Counter(n_routes=1, n_routes_unguarded=int(r.guarded == "false"),
+                             n_routes_guard_unknown=int(r.guarded == "unknown")))
+        by_file.setdefault(r.file_path, _Tally()).add(one)
+        if r.handler is not None:
+            at_method(r.handler, one)
     return by_method, by_file
 
 
@@ -733,14 +862,22 @@ def build_plan(batch: Batch, envelope: dict, profile: Profile, repo_path: str) -
     _emit_params(out, methods, envelope)
     registrations = _Routes(calls, methods, set(entry_uid), sites).registrations(
         vocab.packs, envelope.get("method_annotations", {}))
-    entry_props = _emit_guards(out, entry_uid, registrations)
+    _emit_guards(out, registrations, entry_uid)
+    _emit_routes(out, registrations)
+    entry_props = _entry_props(entry_uid, registrations)
     call_props = _call_props(calls, batch, vocab)
     flows = _batch_flows(batch)
+    by_uid = {row["uid"]: row for row in entry_props}
+    entry_of = entry_of_calls(
+        ((fk["full_name"], tk["uid"]) for rtype, _, fk, _, tk, _ in batch.edges if rtype == "CONTAINS_CALL"),
+        {full: by_uid[uid] for full, uid in entry_uid.items()},
+        ((r.handler, r.guarded) for r in registrations if r.handler is not None))
     flow_props, flow_edges = flow_level(flows, {r["uid"]: r for r in call_props},
-                                        _entry_of(batch, entry_uid, entry_props))
+                                        entry_of)
     for edge in flow_edges:
         out.emit_edge(*edge)
-    by_method, by_file = _tally(batch, calls, methods, call_props, entry_uid, entry_props, flows)
+    by_method, by_file = _tally(batch, calls, methods, call_props, entry_uid, entry_props, flows,
+                                registrations)
     file_props = _emit_zoom(out, batch, by_file, repo_path)
     return OverlayPlan(
         scan_id=batch.scan_id,

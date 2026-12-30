@@ -260,7 +260,7 @@ def test_callback_site_guard(express_repo):
     uid = schema.synthesize_uid(SID, "GUARD", "a.js", 20, 0, "isAuth")
     assert _guards(plan) == [{"uid": uid, "kind": "middleware", "name": "isAuth",
                               "file_path": "a.js", "line": 20, "scan_id": SID}]
-    assert [x for x in plan.edges if x[0] == "GUARDS"] == [
+    assert [x for x in plan.edges if x[0] == "GUARDS" and x[3] == "EntryPoint"] == [
         ("GUARDS", "Guard", {"uid": uid, "scan_id": SID},
          "EntryPoint", {"uid": show["uid"], "scan_id": SID}, {"scan_id": SID})]
 
@@ -316,7 +316,8 @@ def test_express_routes_with_named_middleware(express_repo):
     assert (lost["guarded"], lost["route"], lost["http_method"]) == ("unknown", None, None)
     uid = schema.synthesize_uid(SID, "GUARD", "app/routes/index.js", 44, 0, "isLoggedIn")
     assert [g["uid"] for g in _guards(plan)] == [uid]
-    assert [(x[2]["uid"], x[4]["uid"]) for x in plan.edges if x[0] == "GUARDS"] == [(uid, guarded["uid"])]
+    assert [(x[2]["uid"], x[4]["uid"]) for x in plan.edges
+            if x[0] == "GUARDS" and x[3] == "EntryPoint"] == [(uid, guarded["uid"])]
 
 
 def test_handler_needs_a_unique_name(express_repo):

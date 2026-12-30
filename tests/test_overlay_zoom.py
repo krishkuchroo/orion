@@ -135,7 +135,8 @@ def test_summary_uses_the_template(repo):
     rows = [top, *folders.values(), *files.values(), *(m for m in methods.values() if "summary" in m)]
     assert len(rows) == 1 + 5 + 4 + 4
     for row in rows:
-        assert row["summary"] == overlay.SUMMARY_TEMPLATE.format(**row)
+        clause = overlay.ROUTES_CLAUSE.format(**row) if row["n_routes"] else ""
+        assert row["summary"] == overlay.SUMMARY_TEMPLATE.format(**row) + clause
     assert files["lib/empty.js"]["summary"] == "0 functions, 0 entry points (0 unguarded, 0 unknown), 0 sinks, 0 flows"
 
 
