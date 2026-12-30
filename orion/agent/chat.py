@@ -140,7 +140,7 @@ class _Watched:
 
 # ─────────────────────────────── the messages ───────────────────────────────
 def _clip(text, n: int) -> str:
-    text = protocol.clean(str(text or "").strip())
+    text = protocol.clean("" if text is None else str(text).strip())
     return text if len(text) <= n else text[:n - 1] + "…"
 
 
