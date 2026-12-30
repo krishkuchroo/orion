@@ -153,6 +153,16 @@ def test_open_model_openai():
     assert "sk-secret" not in repr(m)
 
 
+def test_open_model_sends_an_endpoint_the_configured_sampling(monkeypatch):
+    cfg = _cfg("openai", base_url="http://localhost/v1", model="big", temperature=0.3, top_p=0.9, top_k=7, seed=2)
+    m = models.open_model(cfg)
+    m._opener = fake_opener(REPLY_NO_USAGE)
+    m.generate(MSGS)
+    body = json.loads(fake_opener.last_request.data)
+    assert {k: body[k] for k in ("temperature", "top_p", "top_k", "seed")} == {
+        "temperature": 0.3, "top_p": 0.9, "top_k": 7, "seed": 2}
+
+
 @pytest.mark.parametrize("kw", [{"model": "big"}, {"base_url": "http://localhost/v1"}])
 def test_open_model_openai_needs_url_and_model(kw):
     with pytest.raises(ValueError, match="ORION_LLM_"):
@@ -177,7 +187,8 @@ def test_open_model_local_wraps_the_lm_loader(monkeypatch):
     from orion.lm import model as lm_model
     monkeypatch.setattr(lm_model, "load", fake_load)
     m = models.open_model(_cfg("local", path="models/orion-lm-base/"))
-    assert calls["load"] == ("models/orion-lm-base/", {"context_cap": 4000})
+    assert calls["load"] == ("models/orion-lm-base/", {
+        "context_cap": 4000, "temperature": 0.7, "top_p": 0.8, "top_k": 20, "seed": 0})
     assert (m.name, m.context_cap, m.remote, m.backend) == ("orion-lm-base", 4000, False, "mlx")
     assert m.generate(MSGS, constrain=False).text == "t" and calls["generate"] == (MSGS, False)
 

@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..lm.model import ContextOverflow, GenResult
-from .config import ModelConfig, host_of, is_local_url, is_remote, model_inside
+from .config import ModelConfig, host_of, is_local_url, is_remote, model_inside, sampling
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +50,7 @@ class OpenAICompatModel:
 
     def __init__(self, base_url: str, model: str, api_key: str | None = None, *, context_cap: int = 8000,
                  max_tokens: int = 700, temperature: float = 0.0, timeout: float = 120.0,
+                 top_p: float | None = None, top_k: int | None = None, seed: int | None = None,
                  opener=urllib.request.urlopen):
         if urlsplit(base_url).scheme not in ("http", "https"):
             raise ValueError("the model base URL must start with http:// or https://")
@@ -58,6 +59,7 @@ class OpenAICompatModel:
         self.context_cap = int(context_cap)
         self.max_tokens = int(max_tokens)
         self.temperature = float(temperature)
+        self._optional = {k: v for k, v in (("top_p", top_p), ("top_k", top_k), ("seed", seed)) if v is not None}
         self.timeout = float(timeout)
         self.remote = not is_local_url(base_url)
         self._api_key = (api_key or "").strip() or None
@@ -80,7 +82,7 @@ class OpenAICompatModel:
         if should_stop is not None and should_stop():
             return GenResult(text="", prompt_tokens=0, completion_tokens=0, cached_tokens=0)   # nothing sent
         body = {"model": self.name, "messages": messages, "max_tokens": self.max_tokens,
-                "temperature": self.temperature, "stream": False}
+                "temperature": self.temperature, "stream": False, **self._optional}
         request = urllib.request.Request(f"{self.base_url}/chat/completions", data=json.dumps(body).encode(),
                                          headers={"Content-Type": "application/json"}, method="POST")
         if self._api_key:
@@ -160,17 +162,18 @@ def _warn_model_in_repo(path: str, on_event) -> None:
 
 
 def open_model(cfg: ModelConfig, repo_path: str | None = None, on_event=None):
-    """The model for `cfg`. With `repo_path` (the repo being scanned or discussed), a local model folder
+    """The model for `cfg`, with the sampling `config.sampling` gives. With `repo_path` (the repo being scanned or discussed), a local model folder
     inside it is reported as a `warn` progress event before it is loaded; it is not refused."""
     if cfg.provider == "local":
         if repo_path and os.path.exists(cfg.path) and model_inside(cfg.path, repo_path):
             _warn_model_in_repo(cfg.path, on_event)
         from ..lm import model as lm_model   # MLX is imported inside `load`
-        inner = lm_model.load(cfg.path, context_cap=cfg.context_cap)
+        inner = lm_model.load(cfg.path, context_cap=cfg.context_cap, **sampling(cfg).values())
         return LocalModel(inner, Path(cfg.path).name)
     if not cfg.base_url or not cfg.model:
         raise ValueError("provider openai needs ORION_LLM_BASE_URL and ORION_LLM_MODEL")
-    model = OpenAICompatModel(cfg.base_url, cfg.model, cfg.api_key, context_cap=cfg.context_cap)
+    model = OpenAICompatModel(cfg.base_url, cfg.model, cfg.api_key, context_cap=cfg.context_cap,
+                              **sampling(cfg).values())
     model.remote = is_remote(cfg)
     return model
 

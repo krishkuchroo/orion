@@ -68,13 +68,16 @@ def _check_model(cfg: llm_config.ModelConfig) -> tuple[str, str]:
             return "fail", f"{where}: not found; run `orion model pull`"
         if not (_has_module("mlx_lm") or cfg.path.endswith(".gguf")):
             return "warn", f'{where}: mlx_lm is not installed (pip install -e ".[lm]")'
-        return "ok", where
+        try:
+            return "ok", f"{where}; {llm_config.sampling(cfg)}"
+        except ValueError as exc:       # its generation_config.json is broken; the message quotes nothing from it
+            return "fail", str(exc)
     if not cfg.base_url or not cfg.model:
         return "fail", "provider openai needs ORION_LLM_BASE_URL and ORION_LLM_MODEL"
     if urlsplit(cfg.base_url).scheme not in ("http", "https"):
         return "fail", "the base URL must start with http:// or https://"
     key = "API key set" if cfg.api_key else "no API key"
-    return "ok", f"openai-compatible model {cfg.model}, context {cfg.context_cap}, {key}"
+    return "ok", f"openai-compatible model {cfg.model}, context {cfg.context_cap}, {key}; {llm_config.sampling(cfg)}"
 
 
 def _check_remote(cfg: llm_config.ModelConfig) -> tuple[str, str]:

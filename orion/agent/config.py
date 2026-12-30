@@ -8,6 +8,10 @@
 | model       | `ORION_LLM_MODEL`    | `model`     | none                                    |
 | context_cap | `ORION_LLM_CONTEXT`  | `context`   | 8000                                    |
 | api_key     | `ORION_LLM_API_KEY`  | refused     | none                                    |
+| temperature | `ORION_LLM_TEMPERATURE` | none     | see `sampling`                          |
+| top_p       | `ORION_LLM_TOP_P`    | none        | see `sampling`                          |
+| top_k       | `ORION_LLM_TOP_K`    | none        | see `sampling`                          |
+| seed        | `ORION_LLM_SEED`     | none        | see `sampling`                          |
 
 The file is `$ORION_CONFIG`, else `~/.config/orion/orion.toml`. It is never looked for in the current
 directory or in a scanned repo, so a checkout cannot choose the model, the endpoint or the model folder.
@@ -17,6 +21,8 @@ here never echo a configured value: a key pasted into the wrong setting must not
 """
 from __future__ import annotations
 
+import json
+import math
 import os
 import tomllib
 from collections.abc import Mapping
@@ -28,6 +34,17 @@ DEFAULT_CONTEXT_CAP = 8000
 USER_CONFIG = "~/.config/orion/orion.toml"
 PROVIDERS = ("local", "openai")
 _FILE_KEYS = ("provider", "path", "base_url", "model", "context")
+# For a local model whose folder has no generation_config.json, as is common for MLX conversions. The Qwen3.5-4B model
+# card gives these for its non-thinking mode, which is how Orion runs it. (The card's presence_penalty of 1.5 is not
+# applied: the local wrapper has no such setting.) `orion.lm.model` on its own would fall back to temperature 1.0.
+DEFAULT_SAMPLING = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "seed": 0}
+ENDPOINT_TEMPERATURE = 0.0
+_VALID = {      # name: (type, test, what it must be)
+    "temperature": (float, lambda v: v >= 0 and math.isfinite(v), "a number, 0 or more"),
+    "top_p": (float, lambda v: 0 < v <= 1, "a number above 0, at most 1"),
+    "top_k": (int, lambda v: v >= 0, "a whole number, 0 (off) or more"),
+    "seed": (int, lambda v: v >= 0, "a whole number, 0 or more"),
+}
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
@@ -39,6 +56,27 @@ class ModelConfig:
     model: str | None
     api_key: str | None = field(repr=False)
     context_cap: int
+    # What the user set; None when they did not. `sampling` says what is in effect.
+    temperature: float | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    seed: int | None = None
+
+
+@dataclass(frozen=True)
+class Sampling:
+    """The sampling in effect. A None is not sent to the model; `sources` says where each of the others comes from."""
+    temperature: float
+    top_p: float | None
+    top_k: int | None
+    seed: int | None
+    sources: dict[str, str]
+
+    def values(self) -> dict:
+        return {name: getattr(self, name) for name in self.sources}
+
+    def __str__(self) -> str:
+        return ", ".join(f"{name} {getattr(self, name)} ({source})" for name, source in self.sources.items())
 
 
 def default_path(env: Mapping = os.environ) -> str:
@@ -110,8 +148,61 @@ def load_config(env: Mapping = os.environ, file: str | None = None) -> ModelConf
     if "@" in netloc:
         raise ValueError("the base URL must not contain credentials; set ORION_LLM_API_KEY instead")
 
+    chosen = {}
+    for name in _VALID:
+        variable = f"ORION_LLM_{name.upper()}"
+        if env.get(variable):
+            chosen[name] = _sampling_value(name, env[variable], variable)
+
     api_key = (env.get("ORION_LLM_API_KEY") or "").strip() or None
-    return ModelConfig(provider=provider, api_key=api_key, context_cap=context_cap, **texts)
+    return ModelConfig(provider=provider, api_key=api_key, context_cap=context_cap, **texts, **chosen)
+
+
+def _sampling_value(name: str, value, where: str):
+    kind, valid, must_be = _VALID[name]
+    try:
+        number = kind(value)
+        if valid(number) and not (isinstance(value, float) and number != value):
+            return number
+    except (TypeError, ValueError, OverflowError):
+        pass
+    raise ValueError(f"{where} must be {must_be}") from None
+
+
+def _generation_config(path: str) -> dict:
+    """What the model folder's own generation_config.json says about sampling; {} when it has none."""
+    file = Path(path).expanduser() / "generation_config.json"
+    if not file.is_file():
+        return {}
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise ValueError(f"{file} is not a JSON object")
+    out = {}
+    for name in ("temperature", "top_p", "top_k"):
+        if data.get(name) is not None:
+            number = data[name] if isinstance(data[name], (int, float)) and not isinstance(data[name], bool) else None
+            out[name] = _sampling_value(name, number, f"{file}: {name}")
+    return out
+
+
+def sampling(cfg: ModelConfig) -> Sampling:
+    """The sampling `open_model` uses. For each value: the environment, then the local model folder's
+    generation_config.json, then DEFAULT_SAMPLING. An endpoint has its own defaults, so it is sent a temperature
+    (ENDPOINT_TEMPERATURE unless set) and otherwise only what the user set."""
+    local = cfg.provider == "local"
+    folder = _generation_config(cfg.path) if local and cfg.path else {}
+    default = DEFAULT_SAMPLING if local else {"temperature": ENDPOINT_TEMPERATURE}
+    values, sources = {}, {}
+    for name in _VALID:
+        layers = ((getattr(cfg, name), f"ORION_LLM_{name.upper()}"), (folder.get(name), "generation_config.json"),
+                  (default.get(name), "Orion's default"))
+        values[name], source = next((layer for layer in layers if layer[0] is not None), (None, None))
+        if source:
+            sources[name] = source
+    return Sampling(**values, sources=sources)
 
 
 def host_of(base_url: str) -> str | None:

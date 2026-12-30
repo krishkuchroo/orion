@@ -14,7 +14,7 @@ def _clean_env(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     monkeypatch.delenv("ORION_CONFIG", raising=False)
-    for name in ("PROVIDER", "PATH", "BASE_URL", "MODEL", "API_KEY", "CONTEXT"):
+    for name in ("PROVIDER", "PATH", "BASE_URL", "MODEL", "API_KEY", "CONTEXT", "TEMPERATURE", "TOP_P", "TOP_K", "SEED"):
         monkeypatch.delenv(f"ORION_LLM_{name}", raising=False)
 
 
@@ -163,6 +163,60 @@ def test_an_infinite_context_is_a_config_error(tmp_path):
         config.load_config(env={})
 
 
+# ---------------------------------------------------------------- sampling
+
+
+def local_model(tmp_path, generation=None):
+    folder = tmp_path / "m"
+    folder.mkdir(exist_ok=True)
+    if generation is not None:
+        (folder / "generation_config.json").write_text(generation)
+    return {"ORION_LLM_PATH": str(folder)}
+
+
+def sampling(env):
+    return config.sampling(config.load_config(env=env))
+
+
+def test_a_model_folder_that_says_nothing_gets_orions_defaults_never_temperature_1(tmp_path):
+    s = sampling(local_model(tmp_path))
+    assert s.values() == {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "seed": 0}
+    assert set(s.sources.values()) == {"Orion's default"}
+
+
+def test_the_model_folder_then_the_environment_decide_each_value(tmp_path):
+    env = local_model(tmp_path, '{"temperature": 0.6, "top_p": 0.95, "eos_token_id": 1}')
+    s = sampling(env)
+    assert s.values() == {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "seed": 0}
+    assert s.sources["temperature"] == "generation_config.json" and s.sources["top_k"] == "Orion's default"
+    s = sampling({**env, "ORION_LLM_TEMPERATURE": "0", "ORION_LLM_TOP_K": "5", "ORION_LLM_SEED": "3"})
+    assert s.values() == {"temperature": 0.0, "top_p": 0.95, "top_k": 5, "seed": 3}
+    assert s.sources["temperature"] == "ORION_LLM_TEMPERATURE"
+    assert sampling({**env, "ORION_LLM_TOP_P": "0.5"}).top_p == 0.5
+
+
+@pytest.mark.parametrize("name, value", [
+    ("TEMPERATURE", "sk-secret"), ("TEMPERATURE", "-1"), ("TEMPERATURE", "nan"), ("TEMPERATURE", "inf"), ("TOP_P", "0"),
+    ("TOP_P", "1.5"), ("TOP_K", "-1"), ("TOP_K", "2.5"), ("SEED", "x"), ("SEED", "-1")])
+def test_bad_sampling_is_a_config_error_that_names_the_variable(name, value):
+    with pytest.raises(ValueError, match=f"ORION_LLM_{name}") as e:
+        config.load_config(env={f"ORION_LLM_{name}": value})
+    assert "sk-secret" not in str(e.value)
+
+
+@pytest.mark.parametrize("body", ["{", "[]", '{"temperature": "hot"}', '{"temperature": true}', '{"top_p": 7}', '{"top_k": 2.5}'])
+def test_a_broken_generation_config_is_an_error_not_a_fallback(tmp_path, body):
+    with pytest.raises(ValueError, match="generation_config.json"):
+        sampling(local_model(tmp_path, body))
+
+
+def test_an_endpoint_is_sent_only_what_is_known():
+    env = {"ORION_LLM_PROVIDER": "openai", "ORION_LLM_BASE_URL": "http://localhost:1/v1", "ORION_LLM_MODEL": "m"}
+    assert sampling(env).values() == {"temperature": 0.0}
+    assert sampling({**env, "ORION_LLM_TOP_K": "4", "ORION_LLM_SEED": "0"}).values() == {
+        "temperature": 0.0, "top_k": 4, "seed": 0}
+
+
 # ---------------------------------------------------------------- doctor
 
 
@@ -184,6 +238,18 @@ def test_doctor_local_model_present(probes, tmp_path, monkeypatch, capsys):
     assert cli.main(["doctor"]) == 0
     got = _lines(capsys.readouterr().out)
     assert got == {"python": "ok", "docker": "ok", "neo4j": "ok", "joern": "ok", "model": "ok", "remote": "ok"}
+
+
+def test_doctor_shows_the_sampling_in_effect_and_where_it_comes_from(probes, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(doctor, "_has_module", lambda name: True)
+    monkeypatch.setenv("ORION_LLM_PATH", local_model(tmp_path, '{"top_p": 0.9}')["ORION_LLM_PATH"])
+    monkeypatch.setenv("ORION_LLM_TEMPERATURE", "0.2")
+    assert cli.main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "temperature 0.2 (ORION_LLM_TEMPERATURE), top_p 0.9 (generation_config.json), top_k 20 (Orion's default)" in out
+    (tmp_path / "m" / "generation_config.json").write_text("{")
+    assert cli.main(["doctor"]) == 1
+    assert "generation_config.json" in capsys.readouterr().out
 
 
 def test_doctor_missing_local_model_fails(probes, capsys):
