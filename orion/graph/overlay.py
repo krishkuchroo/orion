@@ -6,6 +6,7 @@ separate, add-only stage: it never changes the batch, and it never talks to a da
 
   level 0  parameters, method end lines, the provenance of each FLOWS_TO edge
   level 1  call roles (source / sink / sanitizer), entry-point routes, and guards
+  flows    what each CandidateFlow starts at, ends at and passes through
 
 Guards are evidence, not a verdict. `EntryPoint.guarded` is "true" when a route registration that
 names the handler also names a guard, "false" when it names none that we know, and "unknown" when no
@@ -13,6 +14,7 @@ route registration could be tied to the entry point. What is missing is never re
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -495,6 +497,51 @@ def _emit_guards(out: Batch, entry_uid: dict[str, str], matches: list[_Match]) -
     return sorted(rows, key=lambda r: r["uid"])
 
 
+# ─────────────────────────────── flow level ───────────────────────────────
+def flow_level(flows: list[dict], call_props: dict[str, dict],
+               entry_of: dict[str, dict]) -> tuple[list[dict], list[tuple]]:
+    """(flow_props, edges) for candidate flows `{"uid", "source_uid", "sink_uid", "path_uids": [..]}`.
+    `call_props` holds the call roles by call uid; `entry_of` maps a source call uid to the props of the
+    entry point whose function contains it.
+
+    Plain dicts in and out, so a build and a refresh from the graph share it. The edges have the shape
+    of `schema.Batch.edges` but carry no scan_id: pass them through `Batch.emit_edge(*edge)`, which stamps
+    it. A call missing from `call_props` gets no edge."""
+    rows, edges = [], []
+    for f in sorted(flows, key=lambda f: f["uid"]):
+        source, sink, path = f["source_uid"], f["sink_uid"], f["path_uids"]
+        rows.append({
+            "uid": f["uid"],
+            "sanitized": any(bool(call_props.get(u, {}).get("is_sanitizer")) for u in path[:-1]),
+            "guarded": entry_of.get(source, {}).get("guarded") or "unknown",
+            "sink_match": call_props.get(sink, {}).get("sink_match"),
+            "source_kind": "tainted" if call_props.get(source, {}).get("is_source") else "entry",
+        })
+        ends = [("ENDS_AT", sink, {}), ("STARTS_AT", source, {}),
+                *(("STEP", u, {"i": i}) for i, u in enumerate(path))]
+        edges += [(rtype, "CandidateFlow", {"uid": f["uid"]}, "CpgCall", {"uid": u}, props)
+                  for rtype, u, props in ends if u in call_props]
+    return rows, edges
+
+
+def _batch_flows(batch: Batch) -> list[dict]:
+    """The CandidateFlows `pathfind` left in the batch, with `path_uids` decoded."""
+    return [{"uid": p["uid"], "source_uid": p["source_uid"], "sink_uid": p["sink_uid"],
+             "path_uids": json.loads(p["path_uids"])}
+            for label, p in batch.nodes if label == "CandidateFlow"]
+
+
+def _entry_of(batch: Batch, entry_uid: dict[str, str], entry_props: list[dict]) -> dict[str, dict]:
+    """Call uid -> the props of the entry point whose function contains the call."""
+    by_uid = {row["uid"]: row for row in entry_props}
+    held = sorted((fk["full_name"], tk["uid"]) for rtype, _, fk, _, tk, _ in batch.edges
+                  if rtype == "CONTAINS_CALL" and fk["full_name"] in entry_uid)
+    out: dict[str, dict] = {}
+    for full, call in held:
+        out.setdefault(call, by_uid[entry_uid[full]])
+    return out
+
+
 # ─────────────────────────────── the plan ───────────────────────────────
 def build_plan(batch: Batch, envelope: dict, profile: Profile, repo_path: str) -> OverlayPlan:
     """The overlay for one scan. Pure over its inputs apart from reading the repo's framework markers;
@@ -516,11 +563,17 @@ def build_plan(batch: Batch, envelope: dict, profile: Profile, repo_path: str) -
     matches = _Routes(calls, methods, set(entry_uid), sites).matches(
         vocab.packs, envelope.get("method_annotations", {}))
     entry_props = _emit_guards(out, entry_uid, matches)
+    call_props = _call_props(calls, batch, vocab)
+    flow_props, flow_edges = flow_level(_batch_flows(batch), {r["uid"]: r for r in call_props},
+                                        _entry_of(batch, entry_uid, entry_props))
+    for edge in flow_edges:
+        out.emit_edge(*edge)
     return OverlayPlan(
         scan_id=batch.scan_id,
         method_props=_method_props(methods, envelope),
-        call_props=_call_props(calls, batch, vocab),
+        call_props=call_props,
         entry_props=entry_props,
+        flow_props=flow_props,
         flows_to_props=_flows_to_props(uid_of, envelope),
         nodes=out.nodes,
         edges=out.edges,
