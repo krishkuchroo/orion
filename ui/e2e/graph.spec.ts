@@ -12,7 +12,8 @@ test("opens on the repo with its summary line and one card per child", async ({ 
 test("a card shows its counts", async ({ page }) => {
   await page.goto(`/#/r/${NODEGOAT}/graph`);
   const card = page.getByRole("list", { name: "Inside this level" }).getByRole("listitem").first();
-  for (const text of ["22 entry points", "0 without a guard", "55 sinks", "209 flows"]) await expect(card).toContainText(text);
+  for (const text of ["22 entry points", "55 sinks", "209 flows", "22 with guards unknown"]) await expect(card).toContainText(text);
+  await expect(card).not.toContainText("without a guard"); // unknown is never shown as unguarded
 });
 
 test("clicking a folder card updates the breadcrumb and the cards, and a breadcrumb part goes back up", async ({ page }) => {

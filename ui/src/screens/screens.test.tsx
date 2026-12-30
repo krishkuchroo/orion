@@ -8,7 +8,7 @@ import { mergeWindows } from "../components/FlowCode";
 import { modelLabel } from "../components/ModelBadge";
 import { ZoomCard } from "../components/ZoomCard";
 import { APISERVER, NODEGOAT, setFlags } from "../fixtures/index";
-import { configure } from "../lib/api";
+import { api, configure } from "../lib/api";
 import { useApp } from "../lib/store";
 import { bySeverity } from "./ReviewDetail";
 
@@ -332,6 +332,22 @@ describe("connect and scan", () => {
     fireEvent.click(screen.getByRole("button", { name: "Yes, stop it" }));
     await waitFor(() => expect(screen.getByTestId("scan-state").textContent).toContain("Stopped"));
     expect(screen.queryByRole("button", { name: "Stop scan" })).toBeNull();
+  });
+
+  it("does not say Stopped when the server answers that the scan had already ended", async () => {
+    await open("#/");
+    await check("~/code/NodeGoat");
+    fireEvent.click(await screen.findByRole("button", { name: "Start scan" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/r/ui-20261230T120000Z/scan"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await waitFor(() => expect(screen.getByTestId("scan-state").textContent).toContain("Scan in progress"));
+    const stop = vi.spyOn(api, "stopScan").mockResolvedValue({ stopped: false });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop scan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, stop it" }));
+    await waitFor(() => expect(stop).toHaveBeenCalledWith("ui-20261230T120000Z"));
+    await waitFor(() => expect(screen.queryByText(/Stop this scan\?/)).toBeNull());
+    expect(screen.getByTestId("scan-state").textContent).not.toContain("Stopped");
+    stop.mockRestore();
   });
 
   it("while a scan runs: the sidebar says so, Start is disabled with the reason, and other runs still open", async () => {

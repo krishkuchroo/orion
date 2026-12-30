@@ -7,10 +7,10 @@ const FX = "/?fx=graph-down";
 
 test("Findings and Finding detail still render", async ({ page }) => {
   await page.goto(`${FX}#/r/${NODEGOAT}/findings`);
-  await expect(page.getByRole("list", { name: "Findings" }).getByRole("listitem")).toHaveCount(5);
+  await expect(page.getByRole("list", { name: "Findings" }).getByRole("listitem")).toHaveCount(1); // the tab it opens on: one confirmed finding
   await page.goto(`${FX}#/r/${NODEGOAT}/findings/1`);
   await expect(page.getByRole("heading", { name: "Why it was confirmed" })).toBeVisible();
-  await expect(page.locator(".code-line.marked")).toBeVisible();
+  await expect(page.locator('.ln[aria-current="true"]').first()).toBeVisible();
 });
 
 test("Ask shows the reason and what to do, with no spinner left running", async ({ page }) => {

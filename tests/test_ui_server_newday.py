@@ -225,3 +225,17 @@ def test_reviews_written_inside_a_scanned_repo_are_listed_and_served(client, tmp
     ids = [r["id"] for r in client.get("/api/reviews").json()["reviews"]]
     assert ids[0] == rid and len(ids) == 4
     assert client.get(f"/api/reviews/{rid}").json()["warnings"] == ["w"]
+
+
+def test_a_run_that_recorded_no_scan_id_is_409_and_the_graph_is_not_touched(client, tmp_path):
+    # A run started from the UI lives under _ui/<ts>/ and takes its scan id from run.json alone.
+    run = tmp_path / "runs" / "_ui" / "20260102T000000Z"
+    run.mkdir(parents=True)
+    (run / "progress.jsonl").write_text("")
+    (run / "run.json").write_text(json.dumps({"repo": str(tmp_path / "gone"), "engine": "lm", "status": "running"}))
+    rows = [r for r in client.get("/api/runs").json()["runs"] if not r["scan_id"]]
+    assert len(rows) == 1
+    for url in (f"/api/runs/{rows[0]['id']}/overview", f"/api/runs/{rows[0]['id']}/flows/F1"):
+        r = client.get(url)
+        assert r.status_code == 409 and "no scan id" in r.json()["detail"]
+    assert client.calls == [] and client.db.queries == []

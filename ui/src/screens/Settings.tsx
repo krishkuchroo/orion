@@ -117,6 +117,7 @@ export function Settings() {
             <HealthRow name="Graph database (Neo4j)" check={h.neo4j} okText="Running" badText="Not running" fix={START_NEO4J} />
             <HealthRow name="Joern" check={h.joern} okText="Found" badText="Not found" />
             <HealthRow name="Claude CLI" check={h.claude_cli} okText="Found" badText="Not found" />
+            <HealthRow name="Model for questions" check={h.models?.chat} okText="Ready" badText="Not ready" />
             <HealthRow name="Local scan model" check={h.models?.scan} okText="Found" badText="Not found" />
           </ul>
         )}

@@ -7,6 +7,8 @@ test("asking a suggested question streams an answer", async ({ page }) => {
   await page.goto(`/#/r/${NODEGOAT}/ask`);
   await page.getByRole("button", { name: QUESTION }).click();
   await expect(page.getByText(/Request data reaches eval\(\) in one place/)).toBeVisible();
+  // the steps are folded away under one line; opening it lists them, each still closed
+  await page.getByText("2 steps taken").click();
   await expect(page.getByRole("list", { name: "Steps" }).getByRole("listitem")).toHaveCount(2);
   await expect(page.locator(".step-line details[open]")).toHaveCount(0);
 });
@@ -55,4 +57,14 @@ test("a remote model shows its notice above the first answer", async ({ page }) 
   await page.goto(`/?fx=remote-model#/r/${NODEGOAT}/ask`);
   await page.getByRole("button", { name: QUESTION }).click();
   await expect(page.getByText(/Using the remote model gpt-oss-120b at llm\.example\.internal/)).toHaveCount(1);
+});
+
+test("Try again keeps the answer that failed and adds the new one below it", async ({ page }) => {
+  await page.goto(`/?fx=stream-cut#/r/${NODEGOAT}/ask`);
+  await page.getByRole("button", { name: QUESTION }).click();
+  await expect(page.getByText(/The connection to the server was lost/)).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  const turns = page.getByRole("list", { name: "Conversation" }).locator("> li");
+  await expect(turns).toHaveCount(2);
+  await expect(turns.locator(".turn-q")).toHaveText([QUESTION, QUESTION]);
 });

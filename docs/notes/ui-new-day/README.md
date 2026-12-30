@@ -71,4 +71,17 @@ highlights in the code. The seven screens were rebuilt to that.
   graph-down wording, a model with no `remote` field, unknown guards on cards, a flow's `warning`,
   the hard-coded 30, an error boundary, answer announcements and list roles.
 
-Not done: the Playwright specs in `ui/e2e/` still target the first layout and have never been run.
+## Playwright and real data (2026-12-30, later)
+
+- **Playwright:** the specs were brought to the rebuilt layout, with new ones for the Ask box, the
+  verdict tabs, the step-to-code jump and Previous/Next. Run with a browser already on the machine:
+  `PW_EXECUTABLE=<path to a chromium build> npx playwright test`. The screenshots in this folder
+  (`<screen>-1024.png`, `<screen>-1440.png`) are written by `e2e/walkthrough.spec.ts`.
+- **What the run found:** text fields had no visible focus ring (fixed).
+- **Real data:** a run made by the agent scan on NodeGoat was opened with Neo4j up: findings, a
+  finding with its code, the overview at three levels, a flow drawing, and one question answered by
+  the local model. It showed four things, all fixed: a run the server does not name had a blank
+  name (it is now called by its repo folder); the engine `agent` had no label; a step's function
+  was shown by its full graph name; a folder listed every one of its flows (now the first six, with
+  Show all).
+- `orion ui` lists runs only under `.orion/runs` of the folder it is started in, plus the examples.

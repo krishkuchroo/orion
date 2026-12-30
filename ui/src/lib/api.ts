@@ -101,6 +101,12 @@ function query(params: Record<string, string | number | null | undefined>): stri
   return parts.length ? `?${parts.join("&")}` : "";
 }
 
+/** The server names only its examples. Any other run is called by its repo folder, or by its id. */
+export function named<T extends { id: string; name?: string | null; repo?: string | null }>(r: T): Omit<T, "name"> & { name: string } {
+  const folder = (r.repo ?? "").split(/[\\/]/).filter(Boolean).pop();
+  return { ...r, name: r.name || folder || r.id };
+}
+
 export const api = {
   health: () => get<Health>("/api/health"),
   model: () => get<ModelState>("/api/model"),
@@ -110,8 +116,8 @@ export const api = {
     post<{ run_id: string; repo: string }>("/api/scans", body),
   stopScan: (id: string) => post<{ stopped: boolean }>(`/api/scans/${e(id)}/stop`),
 
-  runs: () => get<RunList>("/api/runs"),
-  run: (id: string) => get<RunDetail>(run(id)),
+  runs: () => get<RunList>("/api/runs").then((out) => ({ ...out, runs: out.runs.map(named) })),
+  run: (id: string) => get<RunDetail>(run(id)).then(named),
   summary: (id: string) => get<Partial<ScanSummary>>(`${run(id)}/summary`),
   eventsUrl: (id: string) => `${run(id)}/events`,
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Breadcrumb } from "../components/Breadcrumb";
 import { Chip } from "../components/Chip";
 import { PathSteps } from "../components/PathSteps";
@@ -97,6 +97,11 @@ export function Graph({ run, detail, path = "", flow }: { run: string; detail: R
 
   const here = o ? (flows.data?.flows ?? []).filter((r) => under(o.path, r.source?.file) || under(o.path, r.sink?.file)) : [];
   const routes = o ? routesLine(o.counts) : null;
+  // A folder can have dozens of flows: the first few are listed, the picked one always among them.
+  const [allFlows, setAllFlows] = useState(false);
+  useEffect(() => setAllFlows(false), [run, path]);
+  const FEW = 6;
+  const listed = allFlows ? here : here.filter((r, i) => i < FEW || flow === `F${r.rank}`);
 
   return (
     <>
@@ -151,12 +156,19 @@ export function Graph({ run, detail, path = "", flow }: { run: string; detail: R
             {here.length > 0 && (
               <>
                 <ul className="card rows" aria-label="Flows">
-                  {here.map((r) => (
+                  {listed.map((r) => (
                     <FlowPick key={r.rank} row={r} picked={flow === `F${r.rank}`} onPick={() => pick(flow === `F${r.rank}` ? undefined : `F${r.rank}`)} />
                   ))}
                 </ul>
+                {listed.length < here.length && (
+                  <p style={{ marginTop: 8 }}>
+                    <button type="button" className="btn quiet small" onClick={() => setAllFlows(true)}>
+                      Show all {here.length}
+                    </button>
+                  </p>
+                )}
                 <p className="help">
-                  Showing {here.length} of the {flows.data!.flows.length} top-ranked flows
+                  {here.length} of the {flows.data!.flows.length} top-ranked flows
                   {typeof flows.data!.total === "number" ? ` (${flows.data!.total.toLocaleString("en-US")} in the scan)` : ""}.
                 </p>
               </>

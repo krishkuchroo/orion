@@ -1,4 +1,4 @@
-import { location } from "../lib/format";
+import { location, shortFunction } from "../lib/format";
 import { Chip } from "./Chip";
 
 export interface Step {
@@ -34,7 +34,7 @@ export function PathSteps({ steps, onOpen }: { steps: Step[]; onOpen?: (file: st
                 ) : (
                   <span className="muted">location not recorded</span>
                 )}
-                {s.function && <span className="muted small clip" title={s.function}>in {s.function}</span>}
+                {s.function && <span className="muted small clip" title={s.function}>in {shortFunction(s.function)}</span>}
               </div>
               {s.code && (
                 <code className="step-code" title={s.code}>

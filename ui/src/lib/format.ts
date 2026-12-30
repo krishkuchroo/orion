@@ -88,7 +88,7 @@ export function entryPointsLine(c: OverviewCounts): string {
   return parts.join(", ");
 }
 
-const ENGINE: Record<string, string> = { lm: "Local model", claude: "Claude agents" };
+const ENGINE: Record<string, string> = { lm: "Local model", claude: "Claude agents", agent: "Agent" };
 export function engineLabel(engine: string | null | undefined): string {
   return engine ? (ENGINE[engine] ?? engine) : `Engine ${NOT_RECORDED}`;
 }
@@ -96,4 +96,12 @@ export function engineLabel(engine: string | null | undefined): string {
 const LANGUAGE: Record<string, string> = { golang: "Go", javascript: "JavaScript", python: "Python", java: "Java" };
 export function languageLabel(language: string | null | undefined): string | null {
   return language ? (LANGUAGE[language] ?? language) : null;
+}
+
+/** A graph function name without the file and module in front: `a/b.js::program:Handler:<lambda>2` reads `Handler:<lambda>2`. */
+export function shortFunction(name: string | null | undefined): string | null {
+  if (!name) return null;
+  const cut = name.lastIndexOf("::program:");
+  const short = cut >= 0 ? name.slice(cut + "::program:".length) : name.slice(name.lastIndexOf("/") + 1);
+  return short || name;
 }

@@ -1,5 +1,5 @@
 // One path through every screen, in fixtures mode, saving a screenshot of each at 1024px and 1440px
-// in both themes into docs/notes/ui-new-day/. Also the keyboard checks: every control is reachable
+// into docs/notes/ui-new-day/ (the app has one dark theme). Also the keyboard checks: every control is reachable
 // by Tab and shows a focus ring, lists are real lists, and headings are in order.
 import { expect, test, type Page } from "@playwright/test";
 import { NODEGOAT, REVIEW } from "./ids";
@@ -8,7 +8,7 @@ const OUT = "../docs/notes/ui-new-day";
 const SCREENS: [string, string, (page: Page) => Promise<unknown>][] = [
   ["home", "/#/", (p) => expect(p.getByRole("list", { name: "Runs" })).toBeVisible()],
   ["findings", `/#/r/${NODEGOAT}/findings`, (p) => expect(p.getByRole("list", { name: "Findings" })).toBeVisible()],
-  ["finding", `/#/r/${NODEGOAT}/findings/1`, (p) => expect(p.locator(".code-line.marked")).toBeVisible()],
+  ["finding", `/#/r/${NODEGOAT}/findings/1`, (p) => expect(p.locator(".ln.sink")).toBeVisible()],
   [
     "ask",
     `/#/r/${NODEGOAT}/ask`,
@@ -25,16 +25,15 @@ const SCREENS: [string, string, (page: Page) => Promise<unknown>][] = [
 ];
 
 for (const width of [1024, 1440]) {
-  for (const scheme of ["light", "dark"] as const) {
-    test(`walk every screen at ${width}px, ${scheme}`, async ({ page }) => {
+  {
+    test(`walk every screen at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: scheme });
       for (const [name, url, ready] of SCREENS) {
         await page.goto(url);
         await ready(page);
         // nothing is wider than the window
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: `${OUT}/${name}-${width}-${scheme}.png`, fullPage: true });
+        await page.screenshot({ path: `${OUT}/${name}-${width}.png`, fullPage: true });
       }
     });
   }
@@ -44,7 +43,7 @@ test("every control is reachable by Tab and shows a focus ring", async ({ page }
   for (const [, url, ready] of SCREENS) {
     await page.goto(url);
     await ready(page);
-    const wanted = await page.locator("a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), summary, [tabindex='0']").count();
+    const wanted = await page.locator("a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), summary, [tabindex='0']").filter({ visible: true }).count(); // folded-away steps are not on screen
     const seen = new Set<string>();
     for (let i = 0; i < wanted + 5; i++) {
       await page.keyboard.press("Tab");
@@ -53,7 +52,7 @@ test("every control is reachable by Tab and shows a focus ring", async ({ page }
         if (!el || el === document.body) return null;
         const s = getComputedStyle(el);
         const ring = s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0;
-        const glow = s.boxShadow !== "none" || (el.parentElement ? getComputedStyle(el.closest(".ask-box, .option") ?? el).boxShadow !== "none" : false);
+        const glow = s.boxShadow !== "none" || (el.parentElement ? getComputedStyle(el.closest(".ask-box, .dock-in, .option") ?? el).boxShadow !== "none" : false);
         el.dataset.tabSeen ??= String(Math.random());
         return { id: el.dataset.tabSeen, ring: ring || glow, what: `${el.tagName} ${el.textContent?.slice(0, 40)}` };
       });

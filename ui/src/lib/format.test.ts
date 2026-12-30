@@ -49,3 +49,19 @@ describe("format", () => {
     expect(firstSentence(null)).toBe("");
   });
 });
+
+describe("names from real runs", () => {
+  it("shortens a graph function name to what a reader needs", async () => {
+    const { shortFunction } = await import("./format");
+    expect(shortFunction("app/routes/contributions.js::program:ContributionsHandler:<lambda>2")).toBe("ContributionsHandler:<lambda>2");
+    expect(shortFunction("handleRootHealth")).toBe("handleRootHealth");
+    expect(shortFunction(null)).toBeNull();
+  });
+
+  it("calls a run the server did not name by its repo folder, then by its id", async () => {
+    const { named } = await import("./api");
+    expect(named({ id: "r1", name: null, repo: "/home/me/fixtures/NodeGoat" }).name).toBe("NodeGoat");
+    expect(named({ id: "r1", name: "apiserver", repo: "/x/y" }).name).toBe("apiserver");
+    expect(named({ id: "r1", name: null, repo: null }).name).toBe("r1");
+  });
+});

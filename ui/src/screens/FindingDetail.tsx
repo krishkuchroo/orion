@@ -5,7 +5,7 @@ import { roleLabel } from "../components/PathSteps";
 import { Problem } from "../components/Problem";
 import { VerdictBadge } from "../components/VerdictBadge";
 import { api } from "../lib/api";
-import { firstSentence, location, NOT_RECORDED } from "../lib/format";
+import { firstSentence, location, NOT_RECORDED, shortFunction } from "../lib/format";
 import { build } from "../lib/router";
 import type { Finding } from "../lib/types";
 import { useLoad } from "../lib/useLoad";
@@ -34,7 +34,7 @@ export function marksOf(f: Finding): Mark[] {
   (f.path ?? []).forEach((s, i) => {
     if (!s.file) return;
     const role = s.role && ROLES.includes(s.role) ? s.role : "step";
-    out.push({ n: i + 1, role, file: s.file, line: s.line ?? null, label: roleLabel(s.role), hint: s.function ? `in ${s.function}` : null });
+    out.push({ n: i + 1, role, file: s.file, line: s.line ?? null, label: roleLabel(s.role), hint: shortFunction(s.function) ? `in ${shortFunction(s.function)}` : null });
   });
   return out;
 }
