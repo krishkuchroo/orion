@@ -205,6 +205,17 @@ def find_citations(text: str, known_files: set[str] | None, seen_text: str) -> l
         base = os.path.basename(file or mention)
         grounded = base in seen_text and re.search(rf"(?<!\d){line}(?!\d)", seen_text) is not None
         out.append({"raw": raw, "file": file, "line": line, "grounded": bool(grounded)})
+    # A file named without a line ("all four are in pkg/a.go") still opens the file -- but only when it
+    # resolves to a file of the scan; an unknown bare name is just prose.
+    for m in findings_mod._FILE.finditer(text or ""):
+        mention = m.group(1)
+        if mention in seen or (text[m.end():m.end() + 1] == ":" and text[m.end() + 1:m.end() + 2].isdigit()):
+            continue
+        file = findings_mod._resolve(mention, known_files) if known_files else None
+        if file is None:
+            continue
+        seen.add(mention)
+        out.append({"raw": mention, "file": file, "line": None, "grounded": os.path.basename(file) in seen_text})
     return out
 
 

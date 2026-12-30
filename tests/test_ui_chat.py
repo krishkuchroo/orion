@@ -245,6 +245,13 @@ def test_citations_grounded_flag():
                      {"raw": "s.go:9-12", "file": "pkg/s.go", "line": 9, "grounded": True}]
 
 
+def test_bare_file_mentions_are_citations_without_a_line():
+    cites = chat.find_citations("All four are in pkg/s.go: see pkg/s.go:9. Not other.txt or nope.go.", {"pkg/s.go"},
+                                "rows: pkg/s.go line 9")
+    assert cites == [{"raw": "pkg/s.go:9", "file": "pkg/s.go", "line": 9, "grounded": True},
+                     {"raw": "pkg/s.go", "file": "pkg/s.go", "line": None, "grounded": True}]
+
+
 # ---- history ------------------------------------------------------------------------------------
 
 def test_history_persisted_and_reloaded(repo, tmp_path):
