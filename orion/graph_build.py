@@ -160,7 +160,8 @@ def build(repo_path: str, language: str | None = None,
           on_event: OnEvent | None = None, *,
           stream: bool = False, queue_size: int = 64,
           scan_id: str | None = None, mem_stats_path: str | None = None,
-          on_batch=None, profile: profiles.Profile | None = None, overlay: bool = True) -> str:
+          on_batch=None, profile: profiles.Profile | None = None, overlay: bool = True,
+          incremental: bool = False) -> str:
     """Build `repo_path` into Orion's graph and return its scan_id. Clears then loads that scan.
 
     `language` pins the Joern frontend (jssrc/pythonsrc/gosrc/javasrc), overriding auto-detection;
@@ -191,7 +192,11 @@ def build(repo_path: str, language: str | None = None,
 
     `overlay` adds the security overlay (graph/overlay.py) once persist and `on_batch` are both done. It
     changes nothing persist wrote, and a failure is recorded on the scan instead of raised. False leaves
-    the scan without one, even when an earlier build of it had one."""
+    the scan without one, even when an earlier build of it had one.
+
+    `incremental` (stream builds only) parses just the files with no entry in the per-file segment cache
+    (graph/incremental.py) and falls back to a whole-repo parse when that is not safe. False, the default,
+    never touches the cache."""
     scan_id = scan_id or scan_id_for(repo_path, profile)
     frontend, display_language = joern_adapter.resolve_language(repo_path, language)
     if on_event is not None:
@@ -201,7 +206,32 @@ def build(repo_path: str, language: str | None = None,
     if profile is None:
         profile = profiles.select_profile(repo_path, display_language)
     t_build0 = time.monotonic()
-    if stream:
+    # ---- incremental: parse only changed files (graph/incremental.py) ----
+    incremental_extra: dict = {}
+    if incremental and not stream and on_event is not None:
+        on_event(_event("build", "warn", detail="--incremental needs the streaming build; ignored with --no-stream"))
+    if stream and incremental:
+        import json
+        import shutil
+        import tempfile
+        from .graph import cache as segment_cache, incremental as incremental_build, stream_build
+        inc_work = tempfile.mkdtemp(prefix="orion_incremental_")
+        try:
+            (_, inc_stats), _ = _timed(
+                on_event, "segments (incremental)",
+                lambda: incremental_build.build_segments(repo_path, frontend, segment_cache.SegmentCache(), inc_work))
+            # resume=True with a segments.jsonl already in place: the consumer reads it, the producer never runs.
+            envelope, _ = _timed(
+                on_event, "consume (stream envelope)",
+                lambda: stream_build.build_envelope("", inc_work, profile, queue_size=queue_size, resume=True,
+                                                    mem_stats_path=mem_stats_path))
+        finally:
+            shutil.rmtree(inc_work, ignore_errors=True)
+        incremental_extra = {"incremental": json.dumps(inc_stats, sort_keys=True)}    # the record takes scalars
+        if on_event is not None:
+            on_event(_event("build", "timing", detail=f"incremental: {incremental_extra['incremental']}"))
+    # ---- end incremental ----
+    elif stream:
         import tempfile
         from pathlib import Path
         from .graph import stream_build
@@ -280,7 +310,7 @@ def build(repo_path: str, language: str | None = None,
     overlay_status, overlay_mismatches = _write_overlay(scan_id, make_plan, on_event)
     counts = _record_counts(summary, reachability=reach, centrality=cent, pathfind=flows)
     counts["mismatches"] = counts["mismatches"] + overlay_mismatches
-    scans.mark_complete(scan_id, counts, overlay=overlay_status)
+    scans.mark_complete(scan_id, counts, overlay=overlay_status, **incremental_extra)
     if on_event is not None:
         warn = _persist_warning(summary)
         if warn is not None:

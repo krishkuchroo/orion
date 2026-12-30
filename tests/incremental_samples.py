@@ -17,8 +17,8 @@ def segment(method_id, full_name, file_id, *, calls=(), external=False, extra=()
     """One function: its METHOD, one CALL vertex per (call id, code, callee id) and a CONTAINS edge to each."""
     vertices = [vertex(method_id, "METHOD", FULL_NAME=full_name, NAME=full_name.split(":")[-1], IS_EXTERNAL=external)]
     edges = []
-    for call_id, code, _ in calls:
-        vertices.append(vertex(call_id, "CALL", CODE=code, NAME=code.split("(")[0], LINE_NUMBER=call_id % 100))
+    for line, (call_id, code, _) in enumerate(calls, 2):
+        vertices.append(vertex(call_id, "CALL", CODE=code, NAME=code.split("(")[0], LINE_NUMBER=line))
         edges.append(edge("CONTAINS", method_id, call_id))
     vertices += list(extra)
     return {"seg": 0, "method_id": method_id, "vertices": vertices, "edges": edges,

@@ -221,6 +221,10 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
         build_kwargs = {"profile": lm_profile} if lm_profile is not None else {}
         if lm_profile is not None:
             on_event(_event("build", "start", detail=f"lm sink profile {lm_profile.name} applied to the build"))
+        # ---- incremental ----
+        if getattr(args, "incremental", False):
+            build_kwargs["incremental"] = True
+        # ---- end incremental ----
         graph_build.build(args.repo, args.language, on_event,
                           stream=args.stream, queue_size=args.queue_size,
                           on_batch=_index_semantic, **build_kwargs)
@@ -416,6 +420,11 @@ def _build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--model", dest="lm_model", metavar="PATH",
                       help="path to the Orion-LM model (engine=lm)")
 
+    # ---- incremental ----
+    scan.add_argument("--incremental", action="store_true",
+                      help="parse only the files that changed since the last build of this repo (per-file "
+                           "segment cache in ~/.cache/orion/segments); off by default")
+    # ---- end incremental ----
     scan.add_argument("--run-dir", dest="run_dir", metavar="DIR",
                       help="write this run's progress.jsonl / run.json / verdicts.json into DIR "
                            "(default: .orion/runs/<scan_id>/<timestamp>)")
