@@ -376,7 +376,7 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
     try:
         findings_store.write(scan_id, Path(run_dir).resolve().name, getattr(args, "engine", "claude"), verdicts)
     except Exception as exc:  # noqa: BLE001 -- verdicts.json is the record; the graph copy is best-effort
-        on_event(_event("report", "error", detail=f"findings were not written to the graph: {exc}"))
+        on_event(_event("report", "warn", detail=f"findings were not written to the graph: {exc}"))
     # ---- end findings ----
     if args.json:
         n = write_verdicts_json(args.json, verdicts)

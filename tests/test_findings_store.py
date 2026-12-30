@@ -10,6 +10,7 @@ import pytest
 from orion import cli, graph_build
 from orion.contracts import Lead, Verdict
 from orion.graph import findings_store, overlay_store, persist
+from orion.ui import runs
 from tests.test_cli_engine import _fake_lead, _repo, _stub_env
 from tests.test_overlay_store import _q, _small_plan, small  # noqa: F401 -- fixture
 from tests.test_scan_record import repo  # noqa: F401 -- fixture: Express repo + tiny Joern envelope
@@ -45,7 +46,7 @@ def test_a_location_in_prose_counts_only_when_the_scan_knows_the_file():
 
 
 # ─────────────────────────────── the scan command ───────────────────────────────
-def _scan(monkeypatch, tmp_path, write, run_dir=None):
+def _scan(monkeypatch, tmp_path, write, run_dir=None, log=None):
     import orion.discover as discover
     import orion.verify as verify
     monkeypatch.chdir(tmp_path)
@@ -56,7 +57,9 @@ def _scan(monkeypatch, tmp_path, write, run_dir=None):
     run_dir = run_dir or tmp_path / "runs" / "run-7"
     rc = cli.main(["scan", str(_repo(tmp_path)), "--scan-id", "prebuilt", "--quiet", "--run-dir", str(run_dir)])
     assert (run_dir / "verdicts.json").exists()
-    return rc, [e for e in events if (e["phase"], e["event"]) == ("report", "error")]
+    if log is not None:
+        log += events
+    return rc, [e for e in events if e["phase"] == "report" and e["event"] in ("warn", "error")]
 
 
 def test_scan_writes_its_findings(monkeypatch, tmp_path):
@@ -75,8 +78,11 @@ def test_the_run_id_is_a_name_even_for_the_current_directory(monkeypatch, tmp_pa
 def test_scan_survives_findings_that_cannot_be_written(monkeypatch, tmp_path):
     def boom(*a):
         raise RuntimeError("no graph")
-    rc, errors = _scan(monkeypatch, tmp_path, boom)
-    assert rc == 0 and len(errors) == 1 and "no graph" in errors[0]["detail"]
+    events = []
+    rc, problems = _scan(monkeypatch, tmp_path, boom, log=events)
+    assert rc == 0 and [e["event"] for e in problems] == ["warn"] and "no graph" in problems[0]["detail"]
+    # The warning comes after report/done, and the finished run's report phase stays done.
+    assert [r["status"] for r in runs.phase_timings(events) if r["phase"] == "report"] == ["done"]
 
 
 # ─────────────────────────────── live ───────────────────────────────
