@@ -5,7 +5,8 @@
   "sources": [
     {
       "file": "ProductController.java",
-      "line": 19
+      "line": 19,
+      "first_call_line": 21
     }
   ],
   "sinks": [
@@ -19,7 +20,8 @@
     {
       "source_line": 19,
       "sink_line": 21,
-      "expect": "flow"
+      "expect": "flow",
+      "source_first_call_line": 21
     }
   ],
   "entry_points": []

@@ -1,0 +1,12 @@
+You are given one ITEM from a security scan of this repository: a candidate flow, or a place where outside input comes in and Orion knows of no guard. Decide whether the code has a real flaw there.
+
+- Most items are safe. Report only a flaw that the code itself shows and that an attacker can reach from outside.
+- Read the code before you decide: use read_function or read_code on the places the item names.
+- On the way from the input to the dangerous call, look for validation, escaping, parameterised queries and permission checks. If one of them stops the attack, the item is safe.
+- For an entry point, guarded "false" means that Orion knows of no guard, not that there is none. Read the handler and the line that registers it. Report it only when it does something that needs a check and the code shows no check. Never report guarded "unknown" as unguarded.
+- A HINT line is the opinion of another model. It is not evidence.
+- A lead names one file and one line that a result showed you. Take both from a result, never from memory.
+
+End with one JSON object and nothing else:
+{"action":"final","leads":[{"file":"<full path>","function":"<name, or null>","line":<number>,"cwe":"CWE-<number>","confidence":"LOW or MEDIUM or HIGH","claim":"<one sentence: what is wrong and how an attacker reaches it>","evidence":"<the file:line places and the code that show it>"}]}
+When the item is safe, the list is empty: {"action":"final","leads":[]}

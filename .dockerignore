@@ -1,0 +1,6 @@
+# The image needs only the package itself (see Dockerfile).
+*
+!pyproject.toml
+!README.md
+!orion
+**/__pycache__
