@@ -10,12 +10,13 @@ import datetime
 import json
 import logging
 import os
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ..lm.model import GenResult
+from ..lm.model import ContextOverflow, GenResult
 from .config import ModelConfig, host_of, is_local_url, is_remote, model_inside
 
 log = logging.getLogger(__name__)
@@ -26,14 +27,25 @@ log = logging.getLogger(__name__)
 DEFAULT_LOCAL_REPO = "mlx-community/Qwen3.5-4B-4bit"
 
 _ERROR_BODY_CHARS = 300
+_TOO_LONG = re.compile(r"context|maximum (?:\w+ )?length|too many tokens|(?:prompt|input) is too long", re.IGNORECASE)
 _PULL_MARKER = ".orion-pull"   # names the repo a directory was pulled from
+
+
+class EndpointOverflow(ContextOverflow):
+    """An endpoint refused the prompt for its length. How long it was is not known: `prompt_tokens` is -1."""
+
+    def __init__(self, message: str, context_cap: int):
+        ValueError.__init__(self, message)
+        self.prompt_tokens = -1
+        self.context_cap = context_cap
 
 
 class OpenAICompatModel:
     """A `/chat/completions` endpoint (llama-server, LM Studio, vLLM, a hosted API).
 
     No streaming in v1: `on_token`, if given, is called once with the whole reply. `constrain` is accepted
-    and ignored. Token counts are what the endpoint reports; `-1` means it reported none.
+    and ignored. Token counts are what the endpoint reports; `-1` means it reported none. A prompt the endpoint
+    refuses for its length raises `ContextOverflow`, like the local model.
     """
 
     def __init__(self, base_url: str, model: str, api_key: str | None = None, *, context_cap: int = 8000,
@@ -85,7 +97,10 @@ class OpenAICompatModel:
                 text = exc.read().decode("utf-8", "replace")
             except Exception:  # noqa: BLE001 -- the status is still worth reporting
                 text = ""
-            raise self._error(f"returned HTTP {exc.code}", text) from None
+            error = self._error(f"returned HTTP {exc.code}", text)
+            if exc.code in (400, 413) and _TOO_LONG.search(text):
+                raise EndpointOverflow(str(error), self.context_cap) from None
+            raise error from None
         except urllib.error.URLError as exc:
             raise self._error("is unreachable", str(exc.reason)) from None
         except Exception as exc:  # noqa: BLE001 -- only the class name: its text may quote headers

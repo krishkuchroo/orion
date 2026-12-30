@@ -1,18 +1,16 @@
 """Check the `file:line` mentions of an answer against what the model was shown.
 
-A citation is grounded only when one tool result showed that file together with that line:
+A line of a file counts as shown when a tool result had it:
 
-  - a JSON object of a result has the file under `file`, `file_path` or `path` and the line under `line`, with the
-    same prefix (`file` + `line`, `sink_file` + `sink_line`, `c.file_path` + `c.line`), or they are the object's
-    only file and only line; or
-  - it is one of the source lines shown: inside the range of a `read_code` or `read_function` result, as cut, or
-    of a `search_code` text; or
-  - `seen_text` has plain text of the caller's own, outside any tool result, that says `file:line` or
-    `file:first-last`.
+  - an object in the JSON of a ready-made tool's result has the file under `file` and the line under `line`; or
+  - it is one of the source lines of a `read_code` or `read_function` result, as cut, or of a `search_code` text.
 
-What the repo's code, strings and error texts say never grounds anything: code between CODE markers is skipped, and
-so are ERROR and NOTE lines. For a cited range, `file:10-20`, the first line is what is checked. This says where a
-claim points, not that the claim is true.
+A mention is grounded when every line it names was shown. Nothing else grounds one: not what the repo's code, strings
+and error texts say, not text outside a tool result, and not a `run_cypher` row, because a query can return any
+literal (`RETURN 'b.js' AS file, 42 AS line`). A place found by a query is grounded once a ready-made tool or the source
+has shown it too.
+
+This says that the model was shown the place it points at, not that the claim is true.
 """
 from __future__ import annotations
 
@@ -22,90 +20,125 @@ from collections import defaultdict
 
 from ..lm.format import CODE_CLOSE, CODE_OPEN
 
-_EXT = (r"(?:go|py|js|jsx|mjs|cjs|ts|tsx|java|kt|cs|rb|php|c|h|cc|cpp|hpp|rs|swift|scala|mod|json|ya?ml|toml|xml|"
-        r"html?|ejs|vue|svelte|sql|sh)")
-_PATH = rf"(?:\.{{0,2}}/)?(?:[\w@.-]+/)*[\w@-][\w@.-]*\.{_EXT}"
-_LINES = r":(\d{1,9})(?!\d)(?:-(\d{1,9})(?!\d))?"
-
 _BLOCK = re.compile(re.escape(CODE_OPEN) + ".*?" + re.escape(CODE_CLOSE), re.DOTALL)
-_JSON_RESULT = re.compile(r"RESULT: [^:]+: (\{.*\})")
+_JSON_RESULT = re.compile(r"RESULT: ([^:]+): (\{.*\})")
 _SOURCE_RESULT = re.compile(r"RESULT: \S+ (.+):(\d+)-(\d+)")
-_FILE_KEY = re.compile(r"(|.*?[._])(?:file_path|file|path)")
-_LINE_KEY = re.compile(r"(|.*[._])line")
+
+# A path is taken whole: the end of `lib\a.js` or `app/[id]/a.js` is not a mention of `a.js`.
+_PATH_CHARS = r"[\w.@/\\\[\](){}$~+%-]"
+_NUMBERS = r"\d+(?:[-–]L?\d+)?"
+_LINES = (rf"[`*]{{0,3}}(?::({_NUMBERS}(?:[,/]{_NUMBERS})*)|\#L({_NUMBERS})"
+          rf"|,?\s\(?(?:at\s)?lines?\s({_NUMBERS}))")
+# "line 12" also follows names in prose, `db.query` or client/server, so there the extension has to be a known one.
+_SOURCE_FILE = re.compile(r".*\.(?:go|py|[cm]?[jt]sx?|java|jsp|kt|kts|cs|cshtml|rb|erb|php|[ch]|cc|cpp|hpp|rs|swift|scala|mod|json|"
+                          r"ya?ml|toml|xml|html?|ejs|hbs|pug|vue|svelte|sql|sh|tf|env|ini|cfg|conf|properties|gradle|txt|md)")
+_LOOKS_LIKE_A_PATH = re.compile(r".*[/\\].*|.*\.[A-Za-z]\w*|(?:Docker|Make|Jenkins|Gem|Rake|Proc|Vagrant)file")
 
 
-class _Seen:
+# ─────────────────────────────── what was shown ───────────────────────────────
+def _plain(path: str) -> str:
+    return re.sub(r"^(?:\./)+", "", path) or path
+
+
+def _shown(seen_text: str) -> dict[str, list[tuple[int, int]]]:
     """The line ranges shown of each file."""
+    ranges: dict[str, list[tuple[int, int]]] = defaultdict(list)
 
-    def __init__(self, seen_text: str, known_files: set[str] | None):
-        self.ranges: dict[str, list[tuple[int, int]]] = defaultdict(list)
-        plain = []
-        for line in _BLOCK.sub("", seen_text).split("\n"):
-            if m := _JSON_RESULT.fullmatch(line):
-                try:
-                    self._object(json.loads(m[1]))
-                except (ValueError, RecursionError):
-                    pass
-            elif m := _SOURCE_RESULT.fullmatch(line):
-                self.ranges[m[1]].append((int(m[2]), int(m[3])))
-            elif not line.startswith(("RESULT:", "ERROR:", "NOTE:")):
-                plain.append(line)
-        for file, first, last in _mentions("\n".join(plain), known_files or ()):
-            self.ranges[file].append((first, last or first))
-
-    def _object(self, value) -> None:
+    def add(value) -> None:
+        if isinstance(value, dict):
+            file, line, start = value.get("file"), value.get("line"), value.get("start")
+            if isinstance(file, str) and type(line) is int:
+                ranges[_plain(file)].append((line, line))
+            if isinstance(file, str) and type(start) is int and isinstance(value.get("text"), str):
+                text = value["text"].removesuffix("…").removesuffix("\n")
+                last = start + text.count("\n")
+                if text:
+                    ranges[_plain(file)].append((start, min(last, value["end"]) if type(value.get("end")) is int else last))
+            value = list(value.values())
         if isinstance(value, list):
             for v in value:
-                self._object(v)
-        if not isinstance(value, dict):
-            return
-        files = {m[1]: v for k, v in value.items() if isinstance(v, str) and (m := _FILE_KEY.fullmatch(k))}
-        lines = {m[1]: v for k, v in value.items() if type(v) is int and (m := _LINE_KEY.fullmatch(k))}
-        if len(files) == len(lines) == 1:
-            lines = dict(zip(files, lines.values()))
-        for prefix in files.keys() & lines.keys():
-            self.ranges[files[prefix]].append((lines[prefix], lines[prefix]))
-        if "" in files and type(value.get("start")) is int and isinstance(value.get("text"), str):
-            self.ranges[files[""]].append((value["start"], value["start"] + value["text"].count("\n")))
-        for v in value.values():
-            self._object(v)
+                add(v)
+
+    for line in _BLOCK.sub("", seen_text).split("\n"):
+        if m := _JSON_RESULT.fullmatch(line):
+            if m[1] != "run_cypher":
+                try:
+                    add(json.loads(m[2]))
+                except (ValueError, RecursionError):
+                    pass
+        elif m := _SOURCE_RESULT.fullmatch(line):
+            ranges[_plain(m[1])].append((int(m[2]), int(m[3])))
+    return ranges
 
 
-def _mentions(text: str, files) -> list[tuple[str, int, int | None]]:
-    """Each `path:N` and `path:N-M`. `files` are found whatever they are called, `app/[id]/my page.vue` too; any
-    other path has to look like one."""
-    odd = sorted((f for f in files if f in text and not re.fullmatch(_PATH, f)), key=len, reverse=True)
-    path = "|".join([*map(re.escape, odd), _PATH])
-    return [(m[1], int(m[2]), int(m[3]) if m[3] else None)
-            for m in re.finditer(rf"(?<![\w./@-])({path}){_LINES}", text)]
+def _all_shown(first: int, last: int, ranges: list[tuple[int, int]]) -> bool:
+    for low, high in sorted(ranges):
+        if low <= first <= high:
+            first = high + 1
+    return first > last
 
 
-def _resolve(mention: str, files) -> str | None:
-    """The one of `files` that `mention` means: itself, an absolute path that ends with it, or the only one that
-    ends with `mention`."""
-    if mention in files:
+# ─────────────────────────────── what is cited ───────────────────────────────
+def _after_open_bracket(token: str) -> str:
+    """`token` after its last bracket that is not closed: `a.js` for `[a.js` and `see(a.js`, all of `app/[id]/a.js`."""
+    closed, cut = 0, 0
+    for i in range(len(token) - 1, -1, -1):
+        if token[i] in ")]}":
+            closed += 1
+        elif token[i] in "([{":
+            if not closed:
+                cut = i + 1
+                break
+            closed -= 1
+    return token[cut:]
+
+
+def _number(digits: str) -> int:
+    return int(digits.lstrip("L")[:18])     # int() refuses thousands of digits, and no file has so many lines
+
+
+def _mentions(text: str, files: set[str]) -> list[tuple[str, int, int]]:
+    """Each (path, first line, last line) in `text`. Any path counts, whatever its extension; one of `files` counts
+    however it is spelled, such as `my page` or `LICENSE`."""
+    odd = sorted((f for f in files if f in text and not re.fullmatch(_PATH_CHARS + "+", f)), key=len, reverse=True)
+    known = rf"(?<!{_PATH_CHARS})({'|'.join(map(re.escape, odd))})|" if odd else "()(?!)|"
+    out = []
+    for m in re.finditer(rf"(?:{known}(?<!{_PATH_CHARS})({_PATH_CHARS}+)){_LINES}", text):
+        path = m[1] or _after_open_bracket(m[2])
+        if path not in files and (not (_SOURCE_FILE if m[5] else _LOOKS_LIKE_A_PATH).fullmatch(path)
+                                  or (path.startswith("//") and text[:m.start()].endswith(":"))):     # http://host:80
+            continue
+        for numbers in re.split("[,/]", m[3] or m[4] or m[5]):
+            first, *rest = map(_number, re.split("[-–]", numbers))
+            out.append((path, first, rest[0] if rest else first))
+    return out
+
+
+def _resolve(mention: str, shown, known_files: set[str]) -> str:
+    """The file that `mention` means: itself, or for a bare or partial path, the only known file that ends with it. An
+    absolute path, or one with "..", means only itself."""
+    mention = _plain(mention)
+    if mention in shown or mention in known_files or mention.startswith(("/", "\\", "~")) or ".." in re.split(r"[/\\]", mention):
         return mention
-    if mention.startswith("/"):
-        return max((f for f in files if mention.endswith("/" + f)), key=len, default=None)
-    mention = re.sub(r"^(?:\.{1,2}/)+", "", mention)
-    if mention in files:
-        return mention
-    longer = [f for f in files if f.endswith("/" + mention)]
-    return longer[0] if len(longer) == 1 else None
+    longer = [f for f in known_files if f.endswith("/" + mention)]
+    return longer[0] if len(longer) == 1 else mention
 
 
 def check_citations(text: str, seen_text: str, known_files: set[str] | None) -> list[dict]:
-    """[{"file", "line", "grounded"}], one per file and line cited, in order. `seen_text` is `LoopResult.seen_text`.
-    `file` is the path in `known_files` that the mention means; one that means none of them, or several, is
-    kept as written and is not grounded. With `known_files=None` the files that were shown stand in for them."""
-    seen = _Seen(seen_text or "", known_files)
-    files = set(seen.ranges) if known_files is None else known_files
-    shown: dict[str, list[tuple[int, int]]] = defaultdict(list)
-    for file, ranges in seen.ranges.items():
-        shown[_resolve(file, files) or file] += ranges
+    """[{"file", "line", "grounded"}], one per file and first line cited, in order.
+
+    `seen_text` must be tool results only: `LoopResult.seen_text`, joined with newlines when a session has several
+    runs. Never add the user's text or an earlier answer to it.
+
+    `file` is the known file that the mention means, or else the path as written. With `known_files=None` the files that
+    were shown stand in for them. `line` is the first line of a range. When one place is cited more than once, also as
+    the start of a longer range, it is grounded only if each of them is."""
+    shown = _shown(seen_text or "")
+    files = {_plain(f): f for f in (shown if known_files is None else known_files)}
     out: dict[tuple[str, int], dict] = {}
-    for mention, line, _ in _mentions(text or "", files):
-        file = _resolve(mention, files)
-        grounded = file is not None and any(first <= line <= last for first, last in shown.get(file, ()))
-        out.setdefault((file or mention, line), {"file": file or mention, "line": line, "grounded": grounded})
+    for mention, first, last in _mentions(text or "", files.keys() | shown.keys()):
+        file = _resolve(mention, shown, files.keys())
+        grounded = _all_shown(min(first, last), max(first, last), shown.get(file, []))
+        row = out.setdefault((file, first), {"file": files.get(file, file), "line": first, "grounded": True})
+        row["grounded"] &= grounded
     return list(out.values())

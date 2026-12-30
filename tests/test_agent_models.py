@@ -14,7 +14,7 @@ import pytest
 
 from orion import cli
 from orion.agent import config, models
-from orion.lm.model import GenResult
+from orion.lm.model import ContextOverflow, GenResult
 
 MSGS = [{"role": "user", "content": "hi"}]
 REPLY_WITH_USAGE = {"choices": [{"message": {"role": "assistant", "content": "hello"}}],
@@ -107,6 +107,24 @@ def test_http_error_has_status_and_a_short_body_without_the_key():
     msg = str(e.value)
     assert "401" in msg and "bad key" in msg and "sk-secret" not in msg
     assert msg.count("z") <= 300 and len(msg) < 400
+
+
+@pytest.mark.parametrize("code, body", [
+    (400, '{"error":{"message":"the request exceeds the available context size","type":"exceed_context_size_error"}}'),
+    (400, "This model's maximum context length is 8192 tokens KEY"), (413, "Too many tokens in the request"),
+    (400, "input is over the maximum length")])
+def test_a_request_refused_for_its_length_is_a_context_overflow(code, body):
+    m = models.OpenAICompatModel("http://h/v1", "m", "KEY", opener=http_error_opener(code, body))
+    with pytest.raises(ContextOverflow) as exc:
+        m.generate([])
+    assert f"HTTP {code}" in str(exc.value) and "KEY" not in str(exc.value) and exc.value.prompt_tokens == -1
+
+
+@pytest.mark.parametrize("code, body", [(400, "bad temperature"), (500, "context length"), (413, "")])
+def test_other_refusals_are_not_an_overflow(code, body):
+    m = models.OpenAICompatModel("http://h/v1", "m", opener=http_error_opener(code, body))
+    with pytest.raises(RuntimeError, match=f"HTTP {code}"):
+        m.generate([])
 
 
 @pytest.mark.parametrize("reply", [

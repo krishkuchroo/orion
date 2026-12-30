@@ -18,6 +18,7 @@ from .tools import ALL, ToolContext
 
 # For a model that cannot count tokens itself. Only ever used to decide what to drop, never reported.
 CHARS_PER_TOKEN = 3
+_MISSTEP_CHARS = 2000       # how much of an unusable reply the model gets to see again
 _COUNTS = ("prompt_tokens", "completion_tokens", "cached_tokens")
 
 
@@ -25,7 +26,9 @@ _COUNTS = ("prompt_tokens", "completion_tokens", "cached_tokens")
 class Budget:
     max_steps: int = 12         # tool calls, failed ones too
     max_missteps: int = 2       # replies in a row that are neither a tool call nor an ending
-    reply_tokens: int = 700     # kept free for the reply when the prompt is fitted
+    # Kept free for the reply when the prompt is fitted. A reservation, not a cap: `generate` takes no limit, and the
+    # local model's own `max_tokens` (1024) can go past it.
+    reply_tokens: int = 700
     result_chars: int = 6000    # of one tool result, as shown to the model
 
 
@@ -36,7 +39,13 @@ class LoopResult:
     steps: list[dict] = field(default_factory=list)
     stopped: bool = False
     error: str | None = None
-    seen_text: str = ""             # every tool result as the model saw it, also those dropped later
+    # Every tool result as the model saw it, also those dropped later, and nothing else: this is the evidence that
+    # `citations.check_citations` goes by. For a session of several runs, join their `seen_text`s. Never add what the
+    # user wrote or an earlier answer.
+    seen_text: str = ""
+    # Summed over every call of the model, missteps and the ending too. A call that failed or did not report all its
+    # counts adds only to `calls` and `unknown_calls`. A prompt refused for its length is no call.
+    usage: dict = field(default_factory=lambda: {**dict.fromkeys(_COUNTS, 0), "calls": 0, "unknown_calls": 0})
 
 
 @dataclass
@@ -63,6 +72,16 @@ def _drop_one(exchanges: list[_Exchange]) -> bool:
     if old:
         exchanges[:] = [e for e in exchanges if e is not old[0]]
     return bool(old)
+
+
+def _count_usage(usage: dict, reply) -> None:
+    counts = [getattr(reply, k, -1) for k in _COUNTS]
+    usage["calls"] += 1
+    if min(counts) < 0:
+        usage["unknown_calls"] += 1
+        return
+    for k, n in zip(_COUNTS, counts):
+        usage[k] += n
 
 
 def _size(model, messages: list[dict]) -> int:
@@ -139,15 +158,17 @@ def run(model, ctx: ToolContext, messages: list[dict], *, tools: tuple[str, ...]
             out.error = f"the task does not fit the model's context ({exc})"
             break
         except Exception as exc:  # noqa: BLE001 -- a model failure is reported, never an invented ending
+            _count_usage(out.usage, None)
             out.error = f"the model failed: {type(exc).__name__}: {exc}"
             break
+        _count_usage(out.usage, reply)
         wall = time.perf_counter() - started
         if stop():
             out.stopped = True
             break
 
         text = reply.text or ""
-        prose, kind, value = protocol.split_reply(text, tools)
+        kind, value, prose, kept = protocol.split_reply(text, tools)
         if forced or kind not in ("action", "unknown"):
             problem = _wrong_ending(kind, value, final_keys)
             if problem is None:
@@ -161,7 +182,7 @@ def run(model, ctx: ToolContext, messages: list[dict], *, tools: tuple[str, ...]
                 when = "after the tool budget was used up" if forced else f"after {missteps} unusable replies in a row"
                 out.error = f"the model did not end properly {when}: {problem}"
                 break
-            exchanges.append(_Exchange(text or "(empty reply)", (
+            exchanges.append(_Exchange(protocol.clean(text.strip()[:_MISSTEP_CHARS]) or "(empty reply)", (
                 f'ERROR: {problem}. Reply with one JSON object {{"action":"<tool>",...}}, where <tool> is one of: '
                 f"{', '.join(tools)}. Or, to end, {_how_to_end(final_keys)}.")))
             continue
@@ -174,7 +195,7 @@ def run(model, ctx: ToolContext, messages: list[dict], *, tools: tuple[str, ...]
         tool_s = time.perf_counter() - started
         shown, cut = protocol.render_result(name, result, budget.result_chars)
         seen.append(shown)
-        exchanges.append(_Exchange(text, shown, tool=protocol.tool_label(name)))
+        exchanges.append(_Exchange(protocol.clean(kept), shown, tool=protocol.tool_label(name)))
         step = {"n": len(out.steps) + 1, "tool": name, "args": args, "caption": prose, "result": result,
                 "row_count": result.get("row_count"), "truncated": cut or bool(result.get("truncated")),
                 "error": result.get("error"), "wall_s": round(wall, 2), "tool_s": round(tool_s, 2),

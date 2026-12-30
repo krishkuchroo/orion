@@ -1,7 +1,8 @@
 """The text the loop and a model exchange: the model's reply in, a tool's result out.
 
 A reply is prose or one JSON object with an "action": a tool's name, or "final". Decoding is unconstrained, so
-`split_reply` has to cope with fences, narration before the action, and invented results after it.
+`split_reply` has to cope with thinking, fences, narration before a tool call, and invented results after it. It also has
+to tell what the model says from what it quotes: the repo can hold ready-made actions.
 
 A result is repo-derived all the way through: rows, code, names, paths and error texts. `render_result` is the
 only way it becomes a message:
@@ -18,19 +19,27 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..lm import format as fmt
 
-_THINKING = re.compile(r"^\s*<think>.*?</think>", re.DOTALL)
+MAX_REPLY_CHARS = 20_000        # a longer reply is not parsed: looking for JSON in it could take for ever
+_FENCE = re.compile(r"^```(?:json)?\s*(?=\{)", re.IGNORECASE)
 _FENCE_OPEN = re.compile(r"```(?:json)?\s*$", re.IGNORECASE)
+_BETWEEN = re.compile(r"[\s`]*(?:json\s*)?", re.IGNORECASE)      # two JSON objects, fenced or not
+_THINK_OPEN = re.compile(r"^\s*<think>", re.MULTILINE)
+_THINK_CLOSE = "</think>"
 _ACTION_START = re.compile(r'\s*"action"\s*:')
+_INVENTED = re.compile(r"RESULT:|ERROR:|NOTE:|<\|")     # what a model writes when it goes on as if it had been answered
+_ALONE = "send the JSON object alone, or answer without one"
 _NAME_CHARS = 60
 _SHORT, _SHORTER = 600, 200     # what a long string is cut to when a result is over the limit
 
-# Turn and special tokens of the usual chat templates. A tokenizer reads them as such inside a message too.
+# Turn and special tokens of the usual chat templates. A tokenizer reads them as such inside a message too, and any
+# model can sit behind an endpoint, so this is not only about our own.
 _CHAT_MARKUP = re.compile(
-    r"<(?=[|｜]|\w+[|｜]>|/?(?:start_of_turn|end_of_turn|bos|eos|s|think|tool_call|tool_response|tts_\w+)>)"
+    r"<(?=[|｜]|\w+[|｜]>|</?SYS>>|/?(?:start_of_turn|end_of_turn|start_of_image|bos|eos|s|pad|unk|mask|cls|sep|think|"
+    r"tool_call|tool_response|tts_\w+)>)"
     r"|\[(?=/?(?:INST|SYSTEM_PROMPT|TOOL_CALLS|TOOL_RESULTS|AVAILABLE_TOOLS)\])")
 _LINE_BREAKS = re.compile("[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")      # every line break but "\n"
 
@@ -51,42 +60,74 @@ def _objects(text: str) -> tuple[list[tuple[int, int, dict]], bool]:
     return found, broken
 
 
-def split_reply(text: str, tool_names: tuple[str, ...]) -> tuple[str, str, Any]:
-    """(the prose before the action, kind, value). The kinds are those of `parse_reply`, plus "unknown": an
-    object whose action is no tool that was offered.
+class Reply(NamedTuple):
+    kind: str           # as in `parse_reply`, or "unknown": an action that is no tool that was offered
+    value: Any
+    prose: str = ""     # what the model said before its tool call
+    kept: str = ""      # for a tool call: the reply without anything after the call
 
-    The first tool call wins: what follows it was written without its result. A "final" after prose counts only at
-    the end of the reply, and never next to another one, because the model may be quoting the repo."""
-    text = _THINKING.sub("", text or "").strip()
+
+def _without_thinking(text: str) -> str | None:
+    """`text` after its thinking, also when a template wrote the opening tag; None if the thinking never ends."""
+    if _FENCE.sub("", text)[:1] == "{":
+        return text
+    if _THINK_CLOSE in text:
+        text = text.partition(_THINK_CLOSE)[2].strip()
+        return _without_thinking(text) if text.startswith("<think>") else text
+    return None if _THINK_OPEN.search(text) else text
+
+
+def split_reply(text: str, tool_names: tuple[str, ...]) -> Reply:
+    """What the model wants. A "final" counts only as the whole reply, thinking and one code fence aside. A tool call
+    may follow prose, but it starts a line or a fence of its own, and nothing follows it except what a model makes up
+    when it does not wait: a result, or more tool calls. That is discarded.
+
+    An action in the middle of a sentence is a quote. One that could be either is invalid, so the model is asked."""
+    text = _without_thinking((text or "").strip())
+    if text is None:
+        return Reply("invalid", "the reply is only thinking (<think>) that never ends")
     if not text:
-        return "", "invalid", "the reply is empty"
-    body = re.sub(r"^```(?:json)?\s*(?=\{)", "", text, flags=re.IGNORECASE)
+        return Reply("invalid", "the reply is empty")
+    if len(text) > MAX_REPLY_CHARS:
+        return Reply("invalid", f"the reply is too long (over {MAX_REPLY_CHARS} characters)")
+    body = _FENCE.sub("", text)
     objects, broken = _objects(body)
-    if body[0] == "{" and (not objects or objects[0][0] != 0):
-        return "", "invalid", "the reply is not valid JSON, or was cut off"
+    if body[0] == "{":
+        if not objects or objects[0][0] != 0:
+            return Reply("invalid", "the reply is not valid JSON, or was cut off")
+        if not isinstance(objects[0][2].get("action"), str):
+            return Reply("invalid", 'the JSON object has no "action" that is a string')
 
     actions = [(start, end, obj) for start, end, obj in objects if isinstance(obj.get("action"), str)]
-    if body[0] == "{" and (not actions or actions[0][0] != 0):
-        return "", "invalid", 'the JSON object has no "action" that is a string'
-    finals = sum(obj["action"] == "final" for _, _, obj in actions)
-    for start, end, obj in actions:
+    for i, (start, end, obj) in enumerate(actions):
         name = obj["action"]
-        prose = _FENCE_OPEN.sub("", body[:start]).strip()
-        if name in tool_names:
-            return prose, "action", obj
-        if start == 0 or not body[end:].strip("` \n"):
-            if name != "final":
-                return prose, "unknown", obj
-            return ("", "invalid", "the reply holds more than one final") if finals > 1 else (prose, "final", obj)
+        before, after = body[:start], body[end:].strip("` \r\n")
+        own_line = _FENCE_OPEN.search(before) is not None or not before.rpartition("\n")[2].strip()
+        if name == "final":
+            if start == 0 and not after:
+                return Reply("final", obj)
+        elif own_line:
+            goes_on = _INVENTED.match(after) or (
+                i + 1 < len(actions) and _BETWEEN.fullmatch(body, end, actions[i + 1][0])
+                and all(o["action"] != "final" for _, _, o in actions[i + 1:]))
+            if not after or (goes_on and name in tool_names):
+                prose = _FENCE_OPEN.sub("", before).strip()
+                call = body[start:end]
+                return Reply("action" if name in tool_names else "unknown", obj, prose,
+                             f"{prose}\n{call}" if prose else call)
+        if not after or (own_line and (name == "final" or name in tool_names)):
+            return Reply("invalid", f"there is other text around the action {tool_label(name)!r}: {_ALONE}")
     if broken:
-        return "", "invalid", "the JSON action in the reply is not valid JSON, or was cut off"
-    return "", "answer", text
+        return Reply("invalid", "the JSON action in the reply is not valid JSON, or was cut off")
+    return Reply("answer", text)
 
 
 def parse_reply(text: str, tool_names: tuple[str, ...]) -> tuple[str, Any]:
     """("action", {"action": name, ...}) | ("final", dict) | ("answer", str) | ("invalid", reason)."""
-    _, kind, value = split_reply(text, tool_names)
-    return ("invalid", unknown_tool(value["action"], tool_names)) if kind == "unknown" else (kind, value)
+    reply = split_reply(text, tool_names)
+    if reply.kind == "unknown":
+        return "invalid", unknown_tool(reply.value["action"], tool_names)
+    return reply.kind, reply.value
 
 
 def unknown_tool(name: str, tool_names: tuple[str, ...]) -> str:
@@ -95,7 +136,7 @@ def unknown_tool(name: str, tool_names: tuple[str, ...]) -> str:
 
 # ─────────────────────────────── a tool's result ───────────────────────────────
 def clean(text: Any) -> str:
-    """Repo text that can no longer close a CODE block, or open a turn."""
+    """Text of the repo, or of a model that may be quoting it, that can no longer close a CODE block or open a turn."""
     return _CHAT_MARKUP.sub(lambda m: m.group() + "\\", _LINE_BREAKS.sub(" ", fmt._s(text)))
 
 

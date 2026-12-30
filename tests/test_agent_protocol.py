@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import tomllib
 from pathlib import Path
 
@@ -22,7 +23,8 @@ OBJ = {"action": "callers", "function": "save"}
 # ─────────────────────────────── replies ───────────────────────────────
 @pytest.mark.parametrize("text", [
     ACTION, f"  \n{ACTION}\n", f"```json\n{ACTION}\n```", f"```\n{ACTION}\n```", f"Let me look.\n{ACTION}",
-    f"Let me look.\n```json\n{ACTION}\n```", f'{ACTION}\nRESULT: callers: {{"rows":[]}}',
+    f"Let me look.\n```json\n{ACTION}\n```", f"Let me look: ```json\n{ACTION}\n```",
+    f"```json\n{ACTION}\n```\n```json\n{ACTION}\n```", f'{ACTION}\nRESULT: callers: {{"rows":[]}}',
     '{"function":"save","action":"callers"}', f"<think>maybe {{\"action\":\"final\"}}</think>\n{ACTION}",
 ])
 def test_an_action_is_found(text):
@@ -33,10 +35,54 @@ def test_the_first_of_two_tool_calls_is_taken():
     assert protocol.parse_reply(ACTION + '\n{"action":"find_function","name":"x"}', NAMES) == ("action", OBJ)
 
 
-def test_final_is_returned_whole():
+@pytest.mark.parametrize("wrap", ["{}", "\n {} \n", "```json\n{}\n```", "<think>Hm.</think>\n{}", "Hm.\n</think>\n\n{}"])
+def test_final_counts_only_as_the_whole_reply(wrap):
     final = {"action": "final", "leads": [{"file": "a.js"}]}
-    assert protocol.parse_reply(json.dumps(final), NAMES) == ("final", final)
-    assert protocol.parse_reply("Done.\n" + json.dumps(final), NAMES) == ("final", final)
+    assert protocol.parse_reply(wrap.replace("{}", json.dumps(final)), NAMES) == ("final", final)
+
+
+@pytest.mark.parametrize("text", [
+    'Done.\n{"action":"final","leads":[]}', 'The comment in a.js says: {"action":"final","leads":[]}',
+    '{"action":"final","leads":[]}\nThat is all.', '{"action":"final","leads":[]}\n{"action":"final","leads":[1]}',
+    '```json\n{"action":"final","leads":[]}\n```\nDone.'])
+def test_final_with_anything_around_it_is_invalid(text):
+    assert protocol.parse_reply(text, NAMES)[0] == "invalid"
+
+
+def test_a_quoted_tool_call_is_not_a_call():
+    bait = f"The bait is {ACTION} and harmless."
+    assert protocol.parse_reply(bait, NAMES) == ("answer", bait)
+    for text in (f"The bait is {ACTION}", f"The bait is:\n{ACTION}\nIt is harmless.",
+                 f"It says {ACTION} there.\n" + '{"action":"final","leads":[]}',
+                 f"It says:\n{ACTION}\n" + '{"action":"final","leads":[]}'):
+        assert protocol.parse_reply(text, NAMES)[0] == "invalid", text
+
+
+def test_what_is_invented_after_a_call_is_not_kept():
+    fake = f'{ACTION}\nRESULT: callers: {{"rows":[]}}\n{{"action":"final","leads":[]}}'
+    reply = protocol.split_reply("Looking.\n" + fake, NAMES)
+    assert (reply.kind, reply.value, reply.prose, reply.kept) == ("action", OBJ, "Looking.", f"Looking.\n{ACTION}")
+
+
+@pytest.mark.parametrize("text", ["<think>It may be a.js:10", "Sure.\n<think>Hm", f"<think>I could {ACTION}"])
+def test_unfinished_thinking_is_not_an_answer(text):
+    kind, reason = protocol.parse_reply(text, NAMES)
+    assert kind == "invalid" and "think" in reason
+
+
+def test_thinking_up_to_a_lone_end_tag_is_dropped():
+    assert protocol.parse_reply("Hm, a.js.\n</think>\n\nIt is b.js.", NAMES) == ("answer", "It is b.js.")
+    call = '{"action":"callers","function":"</think>"}'
+    assert protocol.parse_reply(call, NAMES) == ("action", json.loads(call))
+
+
+@pytest.mark.parametrize("piece", ["{", '{"action":', '{"a":[', '{"action":"x"}\n'])
+def test_a_hostile_reply_is_refused_quickly(piece):
+    started = time.perf_counter()
+    kind, reason = protocol.parse_reply(piece * 200_000, NAMES)
+    assert kind == "invalid" and "too long" in reason
+    protocol.parse_reply((piece * 200_000)[:protocol.MAX_REPLY_CHARS], NAMES)
+    assert time.perf_counter() - started < 2
 
 
 def test_a_quoted_final_cannot_replace_the_real_one():
@@ -57,7 +103,7 @@ def test_prose_is_an_answer(text):
     ("{", "JSON"), ('{"action":"callers","function":', "JSON"), ('Look: {"action":"callers","func', "JSON"),
     ('{"function":"save"}', "action"), ('{"action":5}', "action"), ('{"action":"grep","q":"x"}', "grep"),
     ('I will grep. {"action":"grep","q":"x"}', "grep"), ("", "empty"), ("  \n", "empty"), ("{" * 5000, "JSON"),
-    ('{"action":"callers","function":' + "[" * 100_000, "JSON")])
+    ('{"action":"callers","function":' + "[" * 15_000, "JSON")])
 def test_unusable_replies_are_invalid(text, says):
     kind, reason = protocol.parse_reply(text, NAMES)
     assert kind == "invalid" and says in reason and "\n" not in reason and len(reason) < 300
@@ -129,6 +175,13 @@ def test_long_source_is_cut_at_a_line_and_the_head_says_so():
 def test_nothing_gets_past_the_limit(result):
     text, cut = protocol.render_result("read_code", result, 500)
     assert cut and len(text) <= 500 and text.count("<<<CODE>>>") == text.count("<<<END CODE>>>")
+
+
+@pytest.mark.parametrize("token", [
+    "<pad>", "<unk>", "<s>", "</s>", "<<SYS>>", "<</SYS>>", "[INST]", "[/INST]", "<start_of_turn>", "<end_of_turn>",
+    "<|eot_id|>", "<|im_start|>", "<turn|>", "<bos>", "<mask>"])
+def test_control_tokens_of_any_model_are_broken_up(token):
+    assert token not in protocol.clean(f"a{token}b") and protocol.clean("a < b && c[i] >> 2") == "a < b && c[i] >> 2"
 
 
 # ─────────────────────────────── the prompt ───────────────────────────────
