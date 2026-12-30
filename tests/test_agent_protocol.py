@@ -184,6 +184,16 @@ def test_control_tokens_of_any_model_are_broken_up(token):
     assert token not in protocol.clean(f"a{token}b") and protocol.clean("a < b && c[i] >> 2") == "a < b && c[i] >> 2"
 
 
+def test_an_unknown_guard_cannot_be_read_as_no_guard():
+    """The same words wherever a tool says `guarded`; the tool's own result keeps its three values."""
+    entry = {"guarded": "unknown", "guards": []}
+    result = {"guarded": "false", "entry": [entry], "rows": [{"r.guarded": "true", "code": "unknown"}]}
+    text, _ = protocol.render_result("flow", result, 6000)
+    shown = json.loads(text.removeprefix("RESULT: flow: "))
+    assert shown["entry"][0]["guarded"] == "unknown (could be guarded)" and shown["guarded"] == "false (no known guard)"
+    assert shown["rows"] == [{"r.guarded": "true", "code": "unknown"}] and entry["guarded"] == "unknown"
+
+
 # ─────────────────────────────── the prompt ───────────────────────────────
 def test_the_prompt_lists_exactly_the_tools_given():
     text = prompts.system_prompt(tools.ALL, "TASK TEXT")
@@ -195,6 +205,16 @@ def test_the_prompt_lists_exactly_the_tools_given():
     assert "limit: integer = 30" in text and 'match: string = "name"' in text and "TASK TEXT" in text
     small = prompts.system_prompt(("callers",), "t")
     assert "- callers(" in small and "- sinks(" not in small
+
+
+def test_the_prompt_shows_real_calls_and_no_placeholders():
+    text = prompts.system_prompt(tools.ALL, "")
+    for name, spec in tools.REGISTRY.items():
+        assert protocol.call_text(name, spec.example) in text
+    assert "<argument" not in text and "<tool" not in text and "<value" not in text
+    small = prompts.system_prompt(("sinks",), "t")
+    assert set(re.findall(r'"action":"(\w+)"', small)) == {"sinks", "final"}
+    assert '{"action":"final","answer":"' in text and 'never "unguarded"' in text
 
 
 def test_the_prompt_is_honest_and_small():

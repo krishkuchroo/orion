@@ -77,6 +77,7 @@ def ask(model, ctx, known_files: set[str], key: str, question: str, mx) -> tuple
     seconds = time.perf_counter() - started
     cited = citations.check_citations(r.answer or "", r.seen_text, known_files)
     row = {"question": key, "text": question, "ended": how_it_ended(r, budget), "error": r.error, "answer": r.answer,
+           "unstructured": r.unstructured,
            "steps": len(r.steps), "tools": [s["tool"] for s in r.steps],
            "tool_errors": sum(s["error"] is not None for s in r.steps),
            "missteps": len(recorder.replies) - len(r.steps) - (r.answer is not None),

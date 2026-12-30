@@ -1,8 +1,8 @@
 """The agent loop: ask the model, run the tool it names, show it the result, until it ends or a budget does.
 
-It works with any `generate` (`orion.agent.models`). Decoding is unconstrained and every reply is checked here. An
-ending is only ever something the model wrote: when it does not end properly, `LoopResult.error` says why, and
-`answer` and `final` stay None.
+It works with any `generate` (`orion.agent.models`). Decoding is unconstrained and every reply is checked here. A run ends
+only on a {"action": "final"} that the model wrote. Prose never ends it: "I will look into it" is not an answer. When the
+model does not end properly, `LoopResult.error` says why, and `answer` and `final` stay None.
 """
 from __future__ import annotations
 
@@ -34,11 +34,12 @@ class Budget:
 
 @dataclass
 class LoopResult:
-    answer: str | None = None       # the prose ending
+    answer: str | None = None       # the text of the final's "answer", when the caller asked for no other keys
     final: dict | None = None       # the whole {"action": "final", ...} object
     steps: list[dict] = field(default_factory=list)
     stopped: bool = False
     error: str | None = None
+    unstructured: str | None = None     # with an `error`: the prose the model wrote last instead of a final. Not an answer
     # Every tool result as the model saw it, also those dropped later, and nothing else: this is the evidence that
     # `citations.check_citations` goes by. For a session of several runs, join their `seen_text`s. Never add what the
     # user wrote or an earlier answer.
@@ -108,31 +109,48 @@ def _ask(model, base: list[dict], exchanges: list[_Exchange], last: list[dict], 
 
 def _how_to_end(final_keys: tuple[str, ...] | None) -> str:
     if final_keys is None:
-        return "answer in plain prose, without a JSON object"
-    keys = "".join(f',"{k}":...' for k in final_keys)
-    return f'reply with only the JSON object {{"action":"final"{keys}}}'
+        return protocol.FINAL_ANSWER
+    return '{"action":"final"' + "".join(f',"{k}":...' for k in final_keys) + "}"
+
+
+def _how_to_go_on(tools: tuple[str, ...], final_keys: tuple[str, ...] | None) -> str:
+    name = next((t for t in tools if t in agent_tools.REGISTRY and agent_tools.REGISTRY[t].example), None)
+    example = f", for example {protocol.call_text(name, agent_tools.REGISTRY[name].example)}" if name else ""
+    return (f"Reply with one JSON object and nothing else. To use a tool{example}; the tools are: {', '.join(tools)}. "
+            f"To end: {_how_to_end(final_keys)}")
 
 
 def _wrong_ending(kind: str, value, final_keys: tuple[str, ...] | None) -> str | None:
     """Why this reply cannot end the run; None if it can."""
     if kind == "invalid":
         return value
-    if final_keys is None:
-        return None if kind == "answer" else "a JSON object is not an answer"
     if kind != "final":
-        return "prose does not end this task" if kind == "answer" else "a tool call does not end this task"
+        return ("text outside a JSON object does nothing: no tool was run, and the task has not ended"
+                if kind == "answer" else "a tool call does not end the task")
+    if final_keys is None:
+        answer = value.get("answer")
+        return None if isinstance(answer, str) and answer.strip() else 'final needs an "answer" that is a text'
     missing = [k for k in final_keys if k not in value]
     return f"final is missing: {', '.join(missing)}" if missing else None
 
 
+def _found_something(result: dict) -> bool:
+    """Whether a tool result shows anything of the repo: a row, a line of source, or one described thing."""
+    return "error" not in result and bool(result.get("rows", result.get("lines", True)))
+
+
 def run(model, ctx: ToolContext, messages: list[dict], *, tools: tuple[str, ...] = ALL, budget: Budget = Budget(),
-        final_keys: tuple[str, ...] | None = None, on_step: Callable[[dict], None] | None = None,
-        on_token: Callable[[str], None] | None = None, should_stop: Callable[[], bool] | None = None) -> LoopResult:
+        final_keys: tuple[str, ...] | None = None, allow_final_without_lookup: bool = False,
+        on_step: Callable[[dict], None] | None = None, on_token: Callable[[str], None] | None = None,
+        should_stop: Callable[[], bool] | None = None) -> LoopResult:
     """Run `model` until it ends. `messages` (the system message, any history, the task) is sent whole every time and
     is not changed; only what the loop itself adds is ever dropped to fit the context.
 
-    With `final_keys=None` prose ends the run (`answer`); otherwise only {"action": "final"} with those keys does
-    (`final`). After `budget.max_steps` tool calls the model is asked once to end, and its next reply is the last.
+    Only {"action": "final"} ends the run, and `final` is that object. With `final_keys=None` it has to carry an "answer",
+    which becomes `answer`; otherwise it has to carry those keys, and `answer` stays None. Any other reply that is not a
+    tool call is a misstep and gets a correction. So does, once, a final from a model that no tool has shown anything
+    yet, unless `allow_final_without_lookup`. After `budget.max_steps` tool calls the model is asked once to end, and its
+    next reply is the last.
 
     `on_step(step)` is called after each tool call. A step's `result` is the tool's whole dict, which can be more than
     the model was shown; `truncated` is True if either the tool or the loop cut it. `on_token` gets the text of every
@@ -142,6 +160,7 @@ def run(model, ctx: ToolContext, messages: list[dict], *, tools: tuple[str, ...]
     exchanges: list[_Exchange] = []
     seen: list[str] = []
     missteps = 0
+    looked_up = allow_final_without_lookup      # or already told to
     stop = should_stop or (lambda: False)
 
     while True:
@@ -149,8 +168,8 @@ def run(model, ctx: ToolContext, messages: list[dict], *, tools: tuple[str, ...]
             out.stopped = True
             break
         forced = len(out.steps) >= budget.max_steps
-        last = [{"role": "user", "content": "The tool budget is used up. Using only what the results showed, "
-                                            f"{_how_to_end(final_keys)} now."}] if forced else []
+        last = [{"role": "user", "content": "The tool budget is used up. End now, using only what the results showed. "
+                                            f"Reply with only this JSON object: {_how_to_end(final_keys)}"}] if forced else []
         started = time.perf_counter()
         try:
             reply = _ask(model, messages, exchanges, last, budget, on_token, should_stop)
@@ -171,20 +190,20 @@ def run(model, ctx: ToolContext, messages: list[dict], *, tools: tuple[str, ...]
         kind, value, prose, kept = protocol.split_reply(text, tools)
         if forced or kind not in ("action", "unknown"):
             problem = _wrong_ending(kind, value, final_keys)
+            if problem is None and not looked_up and not forced:
+                looked_up, problem = True, "no tool has shown you anything yet; look it up first"
             if problem is None:
-                if kind == "final":
-                    out.final = value
-                else:
-                    out.answer = value
+                out.final = value
+                out.answer = value["answer"] if final_keys is None else None
                 break
             missteps += 1
             if forced or missteps >= budget.max_missteps:
                 when = "after the tool budget was used up" if forced else f"after {missteps} unusable replies in a row"
+                out.unstructured = value if kind == "answer" else None
                 out.error = f"the model did not end properly {when}: {problem}"
                 break
-            exchanges.append(_Exchange(protocol.clean(text.strip()[:_MISSTEP_CHARS]) or "(empty reply)", (
-                f'ERROR: {problem}. Reply with one JSON object {{"action":"<tool>",...}}, where <tool> is one of: '
-                f"{', '.join(tools)}. Or, to end, {_how_to_end(final_keys)}.")))
+            exchanges.append(_Exchange(protocol.clean(text.strip()[:_MISSTEP_CHARS]) or "(empty reply)",
+                                       f"ERROR: {problem}. {_how_to_go_on(tools, final_keys)}"))
             continue
 
         missteps = 0
@@ -194,6 +213,7 @@ def run(model, ctx: ToolContext, messages: list[dict], *, tools: tuple[str, ...]
                   else {"error": protocol.unknown_tool(name, tools)})
         tool_s = time.perf_counter() - started
         shown, cut = protocol.render_result(name, result, budget.result_chars)
+        looked_up = looked_up or _found_something(result)
         seen.append(shown)
         exchanges.append(_Exchange(protocol.clean(kept), shown, tool=protocol.tool_label(name)))
         step = {"n": len(out.steps) + 1, "tool": name, "args": args, "caption": prose, "result": result,

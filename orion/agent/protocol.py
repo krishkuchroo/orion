@@ -8,7 +8,7 @@ A result is repo-derived all the way through: rows, code, names, paths and error
 only way it becomes a message:
 
     RESULT: <tool>: <JSON on one line>
-    ERROR: <tool>: <one line>
+    ERROR: <tool>: <one line>                   for a wrong call, with the tool's arguments and an example
     RESULT: <tool> <file>:<first>-<last>        for source, with numbered lines between CODE markers, and then
     NOTE: <JSON on one line>                    if there is more to say about it
 
@@ -31,9 +31,13 @@ _THINK_OPEN = re.compile(r"^\s*<think>", re.MULTILINE)
 _THINK_CLOSE = "</think>"
 _ACTION_START = re.compile(r'\s*"action"\s*:')
 _INVENTED = re.compile(r"RESULT:|ERROR:|NOTE:|<\|")     # what a model writes when it goes on as if it had been answered
-_ALONE = "send the JSON object alone, or answer without one"
+_ALONE = "send one JSON object alone"
+FINAL_ANSWER = '{"action":"final","answer":"<your answer>"}'
 _NAME_CHARS = 60
 _SHORT, _SHORTER = 600, 200     # what a long string is cut to when a result is over the limit
+
+# How `guarded` is shown. The tools keep "true", "false" and "unknown"; read bare, "unknown" passes for "not guarded".
+_GUARDED = {"false": "false (no known guard)", "unknown": "unknown (could be guarded)"}
 
 # Turn and special tokens of the usual chat templates. A tokenizer reads them as such inside a message too, and any
 # model can sit behind an endpoint, so this is not only about our own.
@@ -134,6 +138,17 @@ def unknown_tool(name: str, tool_names: tuple[str, ...]) -> str:
     return f"no tool named {tool_label(name)!r}; the tools are: {', '.join(tool_names)}"
 
 
+def call_text(name: str, args: dict) -> str:
+    """A tool call as the model has to write it."""
+    return json.dumps({"action": name, **args}, separators=(",", ":"), ensure_ascii=False)
+
+
+def signature(name: str, params: dict) -> str:
+    """`name(argument: type = default, ...)`, from a ToolSpec's params."""
+    return f"{name}({', '.join(f'{k}: {p['type']}' + ('' if p['required'] else f' = {json.dumps(p['default'])}')
+                               for k, p in params.items())})"
+
+
 # ─────────────────────────────── a tool's result ───────────────────────────────
 def clean(text: Any) -> str:
     """Text of the repo, or of a model that may be quoting it, that can no longer close a CODE block or open a turn."""
@@ -149,11 +164,16 @@ def tool_label(name: str) -> str:
     return _one_line(name[:_NAME_CHARS])
 
 
+def _is_guarded(key: Any) -> bool:
+    return isinstance(key, str) and key.rpartition(".")[2] == "guarded"     # `r.guarded` in a query's own rows
+
+
 def _clean_all(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, dict):
-        return {clean(k): _clean_all(v) for k, v in value.items()}
+        return {clean(k): _GUARDED[v] if _is_guarded(k) and v in ("false", "unknown") else _clean_all(v)
+                for k, v in value.items()}
     if isinstance(value, (list, tuple, set)):
         return [_clean_all(v) for v in value]
     return clean(value)
@@ -232,6 +252,9 @@ def render_result(name: str, result: dict, limit: int) -> tuple[str, bool]:
     name = tool_label(name)
     if "error" in result:
         text = f"ERROR: {name}: {_one_line(result['error'])}"
+        if result.get("arguments") and result.get("example"):
+            text += (f". Call it as {signature(name, result['arguments'])}, for example "
+                     f"{call_text(name, result['example'])}")
         return (text, False) if len(text) <= limit else (text[:max(0, limit - 1)] + "…", True)
     if "lines" in result and "file" in result:
         return _render_source(name, result, limit)

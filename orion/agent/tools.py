@@ -2,7 +2,8 @@
 
 `call(ctx, name, args)` is the only way in, and it never raises: anything that goes wrong comes back as
 {"error": str}. Test for the `error` key, not for its text: a missing overlay, a failed one and a database that is
-down all read differently. A list comes back as {"rows", "row_count", "truncated"}, where `row_count` is the number
+down all read differently. When the arguments are wrong, "arguments" (the tool's params) and "example" (valid ones) come
+with the error. A list comes back as {"rows", "row_count", "truncated"}, where `row_count` is the number
 of rows returned. Three rules every ready-made tool keeps:
 
   - It cannot see another scan: every node pattern in its Cypher carries `{scan_id:$scan_id}`. The database binds
@@ -16,6 +17,7 @@ The descriptions and params in REGISTRY are what the model reads, so they say wh
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -53,10 +55,15 @@ class ToolSpec:
     description: str
     params: dict            # {name: {"type", "description", "required", "default"?, "enum"?}}
     fn: Callable[[ToolContext, dict], dict]
+    example: dict | None = None     # arguments of one valid call; the prompt and a refused call both show it
 
 
 class _ToolError(Exception):
     """A failure whose text is written for the model."""
+
+
+class _BadArgument(_ToolError):
+    """The call itself is wrong. The answer then also has the tool's `arguments` and an `example`."""
 
 
 # ─────────────────────────────── queries ───────────────────────────────
@@ -274,7 +281,7 @@ def _role(step: dict, last: int) -> str:
 def _flow(ctx: ToolContext, a: dict) -> dict:
     flow_id = a["flow_id"]
     if not re.fullmatch(r"F[0-9]{1,9}", flow_id):
-        raise _ToolError(f"flow_id must look like F0, not {flow_id!r}; the flows tool lists them")
+        raise _BadArgument(f"flow_id must look like F0, not {flow_id!r}; the flows tool lists them")
     rank = f"f.rank = {int(flow_id[1:])}"
     rows, _ = _flow_rows(ctx, 1, rank)
     if not rows:
@@ -429,53 +436,66 @@ REGISTRY: dict[str, ToolSpec] = {spec.name: spec for spec in (
     ToolSpec("overview", "Summary and counts for the repo, a folder or a file, and what is directly inside it "
                          f"({_CHILDREN} at most; truncated says if there is more). "
                          "findings counts every stored verdict of every run, rejected ones too.",
-             {"path": _param("string", "folder or file; empty for the whole repo", "")}, _overview),
+             {"path": _param("string", "folder or file; empty for the whole repo", "")}, _overview,
+             {"path": "src"}),
     ToolSpec("find_function", "Find the repo's functions by name or part of a name, also the name of the property a "
                               "function is assigned to. Any other function without a name is called <lambda>N: find "
                               "those with search_code.",
-             {"name": _param("string", "function name, or part of it"), "limit": _limit(10)}, _find_function),
+             {"name": _param("string", "function name, or part of it"), "limit": _limit(10)}, _find_function,
+             {"name": "login"}),
     ToolSpec("callers", "The calls to a function that the graph could resolve. An empty list does not prove that "
                         "nobody calls it: callbacks and calls through an object, such as dao.save(), often do not "
                         "resolve.",
-             {"function": _FUNCTION, "limit": _limit(15)}, _callers),
+             {"function": _FUNCTION, "limit": _limit(15)}, _callers,
+             {"function": "saveUser"}),
     ToolSpec("callees", "The functions a function calls, the repo's own first; operators are left out. file and line "
                         "are where the called function is defined. function and external are null when the graph "
                         "does not know what is called.",
-             {"function": _FUNCTION, "limit": _limit(15)}, _callees),
+             {"function": _FUNCTION, "limit": _limit(15)}, _callees,
+             {"function": "saveUser"}),
     ToolSpec("entry_points", "Where outside input can come in: every registered route, then the other entry functions. "
                              + _GUARDED_MEANS + " function is null when the route's handler is not known.",
              {"guarded": _GUARDED,
               "kind": _param("string", "route, or entry for functions with no known route", "any",
                              ("any", "route", "entry")),
-              "limit": _limit(30)}, _entry_points),
+              "limit": _limit(30)}, _entry_points,
+             {"kind": "route"}),
     ToolSpec("sinks", "Dangerous calls, the most severe kinds first. match name: the call itself is a known sink. "
                       "match text: a sink's name only appears in the code, so it is often wrong. reachable false is "
                       "a hint, not proof.",
              {"category": _CATEGORY,
               "match": _param("string", "how the sink was recognised", "name", ("name", "text", "any")),
-              "limit": _limit(30)}, _sinks),
+              "limit": _limit(30)}, _sinks,
+             {"category": "sql"}),
     ToolSpec("flows", "Candidate paths from input to a sink, best first. They are candidates, not findings. sanitized "
                       "false means no known sanitizer on the path, not that it was checked. " + _GUARDED_MEANS,
              {"category": _CATEGORY,
               "sanitized": _param("boolean", "keep only flows with, or without, a known sanitizer", None),
-              "guarded": _GUARDED, "limit": _limit(20)}, _flows),
+              "guarded": _GUARDED, "limit": _limit(20)}, _flows,
+             {"category": "sql", "sanitized": False}),
     ToolSpec("flow", "One flow step by step, with the routes or entry point it starts in and their guards. sanitized "
                      "false means no known sanitizer on the path, not that it was checked. " + _GUARDED_MEANS,
-             {"flow_id": _param("string", "a flow_id from flows, such as F0")}, _flow),
+             {"flow_id": _param("string", "a flow_id from flows, such as F0")}, _flow,
+             {"flow_id": "F3"}),
     ToolSpec("findings", "Stored verdicts on this scan, newest run first.",
              {"decision": _param("string", "keep only this verdict", None, get_args(Decision)), "limit": _limit(20)},
-             _findings),
+             _findings,
+             {"decision": "CONFIRM"}),
     ToolSpec("search_code", "Find code by meaning. Text is cut at 600 characters.",
              {"text": _param("string", "what the code does, in words"),
-              "k": _param("integer", f"how many results, 1 to {_MAX_LIMIT}", 5)}, _search_code),
+              "k": _param("integer", f"how many results, 1 to {_MAX_LIMIT}", 5)}, _search_code,
+             {"text": "compares a password"}),
     ToolSpec("read_function", f"The source of one function, {lm_tools.MAX_WINDOW} lines at most.",
-             {"function": _FUNCTION}, _read_function),
+             {"function": _FUNCTION}, _read_function,
+             {"function": "saveUser"}),
     ToolSpec("read_code", f"Lines of one file, {lm_tools.MAX_WINDOW} at most.",
              {"file": _param("string", "path inside the repo"), "start": _param("integer", "first line, from 1"),
-              "end": _param("integer", "last line")}, _read_code),
+              "end": _param("integer", "last line")}, _read_code,
+             {"file": "src/db.js", "start": 10, "end": 40}),
     ToolSpec("run_cypher", f"Your own read-only Cypher, {_CYPHER_ROWS} rows at most. Every node with a label needs "
                            f"{_S}.",
-             {"query": _param("string", "one MATCH ... RETURN query")}, _run_cypher),
+             {"query": _param("string", "one MATCH ... RETURN query")}, _run_cypher,
+             {"query": f"MATCH (r:Route {_S}) RETURN r.route, r.file_path, r.line"}),
 )}
 ALL: tuple[str, ...] = tuple(REGISTRY)
 
@@ -493,35 +513,35 @@ def _convert(name: str, p: dict, value: Any) -> Any:
         elif isinstance(value, float) and value.is_integer():
             value = int(value)
         if isinstance(value, bool) or not isinstance(value, int):
-            raise _ToolError(f"{name} must be a whole number")
+            raise _BadArgument(f"{name} must be a whole number")
         return max(1, min(value, _MAX_LIMIT)) if name in _CLAMPED else value
     if kind == "boolean":
         if isinstance(value, str):
             value = {"true": True, "false": False}.get(value.strip().lower(), value)
         if not isinstance(value, bool):
-            raise _ToolError(f"{name} must be true or false")
+            raise _BadArgument(f"{name} must be true or false")
         return value
     if isinstance(value, bool) and "true" in p.get("enum", ()):
         value = str(value).lower()
     if not isinstance(value, str):
-        raise _ToolError(f"{name} must be a string")
+        raise _BadArgument(f"{name} must be a string")
     if "enum" in p and value not in p["enum"]:
-        raise _ToolError(f"{name} must be one of: {', '.join(p['enum'])}")
+        raise _BadArgument(f"{name} must be one of: {', '.join(p['enum'])}")
     return value
 
 
 def _arguments(spec: ToolSpec, args: Any) -> dict:
     if not isinstance(args, dict):
-        raise _ToolError("the arguments must be an object")
+        raise _BadArgument("the arguments must be an object")
     unknown = [str(k) for k in args if k not in spec.params]
     if unknown:
-        raise _ToolError(f"{spec.name} has no argument {', '.join(unknown)}; it takes: {', '.join(spec.params)}")
+        raise _BadArgument(f"{spec.name} has no argument {', '.join(unknown)}; it takes: {', '.join(spec.params)}")
     out = {}
     for name, p in spec.params.items():
         value = args.get(name)
         if value is None or value == "":
             if p["required"]:
-                raise _ToolError(f"{spec.name} needs {name}: {p['description']}")
+                raise _BadArgument(f"{spec.name} needs {name}: {p['description']}")
             out[name] = p["default"]
         else:
             out[name] = _convert(name, p, value)
@@ -541,7 +561,10 @@ def call(ctx: ToolContext, name: str, args: dict) -> dict:
         out = spec.fn(ctx, arguments)
         return {**out, "warning": warning} if warning and "error" not in out else out
     except _ToolError as exc:
-        return {"error": _one_line(str(exc), 4 * _ERROR_CHARS)}
+        out = {"error": _one_line(str(exc), 4 * _ERROR_CHARS)}
+        if isinstance(exc, _BadArgument):
+            out |= {"arguments": copy.deepcopy(spec.params), "example": copy.deepcopy(spec.example)}
+        return out
     except Exception as exc:  # noqa: BLE001 -- the model gets an answer it can act on, whatever broke
         return {"error": _one_line(f"{name} failed: {type(exc).__name__}: {exc}", _ERROR_CHARS)}
 

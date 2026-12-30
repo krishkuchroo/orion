@@ -186,7 +186,34 @@ def test_a_partial_overlay_is_a_warning(repo):
 ])
 def test_bad_arguments_never_raise(name, args):
     out = tools.call(ctx(full_db()), name, args)
-    assert list(out) == ["error"] and isinstance(out["error"], str) and out["error"]
+    assert isinstance(out["error"], str) and out["error"]
+    assert set(out) <= {"error", "arguments", "example"}
+
+
+@pytest.mark.parametrize("name, args", [
+    ("flow", {"argument": {"flow_id": "F0"}}), ("flow", {}), ("flow", {"flow_id": "7"}), ("flow", None),
+    ("flows", {"limit": "many"}), ("flows", {"guarded": "no"}), ("read_code", {"file": "a.js"})])
+def test_a_bad_argument_error_shows_the_arguments_and_an_example(name, args):
+    out = tools.call(ctx(full_db()), name, args)
+    spec = tools.REGISTRY[name]
+    assert out["arguments"] == spec.params and out["example"] == spec.example
+    out["arguments"].clear(), out["example"].clear()
+    assert spec.params and spec.example         # the caller got copies
+
+
+def test_other_errors_carry_no_example():
+    assert list(tools.call(ctx(FakeDb()), "callers", {"function": "x"})) == ["error"]
+    assert list(tools.call(ctx(full_db()), "nope", {})) == ["error"]
+
+
+def test_every_example_is_a_valid_call(repo):
+    (repo / "src").mkdir()
+    (repo / "src" / "db.js").write_text("x\n" * 60)
+    for name, spec in tools.REGISTRY.items():
+        assert spec.example is not None and set(spec.example) <= set(spec.params)
+        out = tools.call(ctx(full_db(), repo, lambda *a: [{"file": "a.js", "span": "a.js:1-2", "text": "t", "score": 1}]),
+                         name, spec.example)
+        assert "error" not in out, (name, out)
 
 
 def test_database_and_search_failures_are_short_errors():
