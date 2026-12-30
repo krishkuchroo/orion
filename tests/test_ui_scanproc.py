@@ -81,7 +81,9 @@ def test_stop_kills_group_and_marks_stopped(mgr, tmp_path, monkeypatch):
     assert mgr.stop(started["run_id"]) is True
     assert _wait(lambda: mgr.active() is None)
     assert mgr.status(started["run_id"]) == "stopped"
-    assert json.load(open(os.path.join(started["run_dir"], "run.json")))["status"] == "stopped"
+    info = json.load(open(os.path.join(started["run_dir"], "run.json")))
+    assert info["status"] == "stopped"
+    assert info["finished"]   # a stopped run still records when it ended
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
     assert mgr.stop(started["run_id"]) is False   # nothing left to stop
@@ -130,3 +132,16 @@ def test_callbacks_fire_on_start_and_exit(tmp_path):
 def test_unknown_engine_rejected(mgr, tmp_path):
     with pytest.raises(ValueError):
         mgr.start(str(tmp_path), "gpt", None)
+
+
+def test_run_is_recorded_the_moment_it_starts(mgr, tmp_path, monkeypatch):
+    """The UI opens the run right after POST /api/scans, before the child has written anything:
+    the run dir must already say what was started."""
+    monkeypatch.setenv("FAKE_MODE", "hang")
+    started = mgr.start(str(tmp_path), "lm", "pythonsrc")
+    info = json.load(open(os.path.join(started["run_dir"], "run.json")))     # no waiting
+    assert info["status"] == "running" and info["repo"] == str(tmp_path) and info["engine"] == "lm"
+    assert info["language"] == "pythonsrc" and info["started"] and info["scan_id"] is None
+    from orion.ui.runs import RunStore
+    meta = RunStore([str(tmp_path / "runs")], str(tmp_path / "none")).get(started["run_id"])
+    assert meta is not None and meta["status"] == "running" and meta["repo"] == str(tmp_path)

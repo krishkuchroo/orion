@@ -83,7 +83,9 @@ def import_report_log(path: str) -> list[dict]:
                     return int(v)
                 except (TypeError, ValueError):
                     return None
-            events.append({"ts": None, "phase": m.group("phase"), "event": m.group("event"),
+            # "?" is how the CLI printed a field the event did not carry: not recorded, so None.
+            phase, event = (None if m.group(k) == "?" else m.group(k) for k in ("phase", "event"))
+            events.append({"ts": None, "phase": phase, "event": event,
                            "shape": kv.get("shape"), "lead": _int(kv.get("lead")), "turn": _int(kv.get("turn")),
                            "detail": detail})
     return events

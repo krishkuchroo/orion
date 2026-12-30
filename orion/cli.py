@@ -304,7 +304,22 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
                                f"loading model {args.lm_model})"))
         model = _load_lm_model(args.lm_model)
         # args.repo, never the "." fallback: it is the read_code sandbox (guarded in pre-flight).
-        leads = lm_engine_mod.discover_lm(scan_id, args.repo, on_event, profile=profile, model=model)
+        # Every model step (tokens in/out, seconds, error) goes to <run_dir>/steps.jsonl, so a run can be
+        # costed and its failures located afterwards. Best-effort: a failed write is the engine's `warn`.
+        steps_path = Path(run_dir) / "steps.jsonl"
+
+        def _log_step(step) -> None:
+            with open(steps_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(), **step},
+                                   default=str) + "\n")
+
+        leads = lm_engine_mod.discover_lm(scan_id, args.repo, on_event, profile=profile, model=model,
+                                          on_step=_log_step)
+        try:   # MLX's own peak: psutil cannot see unified (Metal) memory
+            import mlx.core as mx
+            on_event(_event("discover", "timing", detail=f"mlx peak memory: {mx.get_peak_memory() / 1e6:.0f} MB"))
+        except Exception:  # noqa: BLE001 -- a measurement, never fatal
+            pass
         on_event(_event("discover", "done", detail=f"{len(leads)} candidate leads"))
 
         # No independent verifier on this engine (yet): say so loudly and report every lead as

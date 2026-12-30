@@ -10,6 +10,7 @@ One scan at a time: on a 16 GB machine Joern, a model and Neo4j do not fit twice
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import os
 import signal
@@ -91,6 +92,13 @@ class ScanManager:
             if language:
                 argv += ["--language", language]
 
+            # Recorded before the child exists, so the run can be opened at once. The CLI rewrites this
+            # file with the scan_id as soon as it has computed it.
+            _write_json(os.path.join(run_dir, "run.json"),
+                        {"run_dir": run_dir, "scan_id": None, "repo": repo, "engine": engine, "language": language,
+                         "status": "running", "finished": None,
+                         "started": datetime.datetime.now(datetime.timezone.utc).isoformat()})
+
             if self.on_start is not None:
                 self.on_start()               # e.g. unload the chat model before Joern starts
             log = open(os.path.join(run_dir, "scan.log"), "wb")
@@ -122,6 +130,9 @@ class ScanManager:
             info.update(status="failed", exit_code=code)
         elif info.get("status") in (None, "running"):
             info.update(status="complete", exit_code=0)
+        if not info.get("finished"):
+            # A stopped or crashed child never wrote its end time; this is when its process ended.
+            info["finished"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         try:
             _write_json(path, info)
         except OSError:

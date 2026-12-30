@@ -152,3 +152,11 @@ def test_store_incomplete_run_and_run_json_wins(tmp_path):
     assert [r["status"] for r in rows] == ["incomplete", "stopped"]  # newest first
     assert rows[1]["scan_id"] == "f" * 40 and rows[1]["engine"] == "lm"
     assert store.run_dir(rows[1]["id"]) == str(a)
+
+
+def test_import_report_log_unknown_phase_is_none_not_a_phase_named_question_mark():
+    # monitor._format_event prints "?" for an event that carried no phase; that is "not recorded".
+    events = runs.import_report_log(APEX_LOG)
+    assert not any(e["phase"] == "?" or e["event"] == "?" for e in events)
+    assert "?" not in [t["phase"] for t in runs.phase_timings(events)]
+    assert any(e["phase"] is None and e["event"] == "tool" for e in events)
