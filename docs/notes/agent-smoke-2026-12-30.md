@@ -1,4 +1,72 @@
-# Agent smoke run on NodeGoat (2026-12-30)
+# Agent smoke run on NodeGoat: before and after one round of fixes (2026-12-30)
+
+Five fixed questions with a real local model, through `orion.agent.loop` with the default budget
+(`scripts/agent_smoke.py`). Not a quality gate. No run was repeated, and nothing was changed after the last one.
+
+- Model: local 4-bit MLX conversion of cached `unsloth/Qwen3.5-4B`, not the original `orion-lm-base` folder
+- Scan: `81d31afb8e4fe3138008175327db7de0a338f6e0`
+- Sampling, both times: temperature 0.7, top_p 0.8, top_k 20, seeds 0, 1, 2. These are Orion's defaults: neither the model folder
+  nor the cached original has a `generation_config.json`. They are the model card's values for non-thinking mode, which is how
+  Orion runs it. The card's presence penalty of 1.5 is not applied, because the local wrapper has no such setting.
+- System prompt with the task: 1833 tokens before, 2094 after (6,937 and 7,860 characters)
+
+"Before" has only the sampling fixed (commit b69a8c4). "After" adds the three fixes of commit 60d9d8d: a run ends only on a
+final, every tool has a real example call, and "unknown" is worded so that it is not "unguarded".
+
+## Both tables side by side
+
+The first six result columns are before, the last six after. "Right?" was judged by hand, with rules written down before the
+fixes: `agent-smoke-2026-12-30/baseline/hand-check.md` and `after/hand-check.md`. "Cited g/u" is grounded/ungrounded citations.
+All 30 runs ended with an answer and none with an error. MLX peak memory was 3,748 to 4,018 MB. The full tables and raw logs are
+in the two folders.
+
+| question | seed | right? | tools | missteps | cited g/u | tokens in/out | s | right? | tools | missteps | cited g/u | tokens in/out | s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| overview | 0 | yes | overview | 0 | 0/0 | 4106/148 | 18.6 | no | overview | 1 | 0/0 | 7237/125 | 27.0 |
+| overview | 1 | partly | overview | 0 | 0/0 | 4091/167 | 16.7 | no | overview | 0 | 0/0 | 4596/112 | 16.3 |
+| overview | 2 | yes | overview | 0 | 0/0 | 4074/80 | 14.0 | yes | entry_points | 1 | 0/0 | 10442/327 | 39.1 |
+| lookup | 0 | partly | find_function | 0 | 1/0 | 3817/67 | 13.4 | yes | find_function, read_function | 1 | 1/0 | 9566/195 | 35.9 |
+| lookup | 1 | partly | find_function | 0 | 1/0 | 3812/72 | 12.2 | yes | find_function, read_function | 1 | 1/0 | 9580/212 | 32.5 |
+| lookup | 2 | partly | find_function | 0 | 1/0 | 3817/73 | 13.3 | yes | find_function, read_function | 1 | 1/0 | 9574/185 | 30.4 |
+| unguarded | 0 | no | overview | 0 | 0/9 | 4070/186 | 16.7 | yes | entry_points | 1 | 8/0 | 8107/277 | 34.4 |
+| unguarded | 1 | no | overview | 0 | 0/0 | 4070/113 | 14.3 | yes | entry_points | 1 | 2/0 | 8072/185 | 27.3 |
+| unguarded | 2 | no | overview | 0 | 0/8 | 4070/122 | 14.6 | yes | entry_points | 1 | 2/0 | 8101/228 | 27.8 |
+| flow | 0 | yes | flow x6 (5 refused) | 0 | 0/0 | 14759/201 | 46.2 | partly | flow | 1 | 2/0 | 8316/206 | 30.9 |
+| flow | 1 | partly | flow | 0 | 2/0 | 4594/108 | 15.6 | partly | flow | 1 | 2/0 | 8337/248 | 30.1 |
+| flow | 2 | partly | flow | 0 | 2/0 | 4594/119 | 16.1 | partly | flow | 1 | 2/0 | 8324/222 | 28.7 |
+| read_code | 0 | yes | read_code | 0 | 1/0 | 4408/181 | 17.9 | yes | read_code | 1 | 1/0 | 7930/251 | 31.3 |
+| read_code | 1 | partly | read_code | 0 | 1/0 | 4408/147 | 16.0 | partly | read_code | 1 | 1/0 | 7956/291 | 30.5 |
+| read_code | 2 | yes | read_code | 0 | 1/0 | 4408/175 | 18.5 | yes | read_code | 1 | 1/0 | 7976/331 | 31.0 |
+| **all** | | **5 yes, 7 partly, 3 no** | | 0 | 10/17 | 73098/1959 | 264.1 | **9 yes, 4 partly, 2 no** | | 14 | 24/0 | 124114/3395 | 453.2 |
+
+## What changed
+
+- **Better: "unguarded" went from 0 to 3 right, "lookup" from 0 to 3.** The 17 invented places in the "unguarded" answers are gone.
+  In "lookup" the correction made the model read the function instead of guessing.
+- **Better: no refused calls** (5 before, all with a literal `argument` key).
+- **Not fixed: "unknown" is still called "unguarded".** "Flow" went from 1 right and 2 partly to 3 partly, with
+  "unknown (could be guarded)" in the result and a line about it in the prompt.
+- **Worse: "overview" went from 2 right to 1.** Two answers have several false counts; the result had the
+  right ones. The written rules did not cover several false statements in one overview; I counted that as "no".
+- **Slower: 453 s against 264 s, and 1.7 times the prompt tokens.** In 14 of 15 runs the model first answered in prose, was corrected,
+  and then sent a final. A second prose reply in a row would
+  have ended the run with an error; that did not happen.
+
+Read the numbers with care: there are 3 seeds for each question, and the three fixes were measured together, so nothing here says
+which of them did what. The example call shown for `entry_points`, `{"kind":"route"}`, is also close to what "unguarded" needs.
+
+## Known limits of the base 4B model
+
+- It answers in prose first, although the prompt says that prose does nothing, and nearly always needs one correction.
+- It reports "unknown" as "unguarded" or "unprotected".
+- It gets numbers wrong that are in front of it, and adds categories that are not there.
+- It calls a value unsafe that is checked (`userId`, once before and once after).
+- A grounded citation can back a wrong claim: all "flow" citations are grounded, and those answers are partly wrong.
+- It writes places as "`file` line 30" or "lines 30, 33, 34"; only the first number of such a list is checked.
+
+## The first single run
+
+Made before the sampling was fixed, at temperature 1.0. Its logs are directly in `agent-smoke-2026-12-30/`.
 
 Five fixed questions, one run each, through `orion.agent.loop` with the default budget (`scripts/agent_smoke.py`). Not a quality gate.
 
@@ -17,7 +85,7 @@ Five fixed questions, one run each, through `orion.agent.loop` with the default 
 | read_code | answer | 1 | read_code | 0 | 0 | 1 / 0 | 4408 (0) | 174 | 17.2 | 3791 |
 
 Prompt tokens are summed over the calls of a question; each call sends the whole prompt again, and the cached part of it is not computed again.
-## What happened
+### What happened
 
 Written by hand after the run. Nothing was tuned, and no question was run twice.
 
@@ -43,7 +111,7 @@ Written by hand after the run. Nothing was tuned, and no question was run twice.
 - **Sampling was the adapter's fallback**, temperature 1.0 and top_p 0.95, because the folder has no
   `generation_config.json`. One run at that temperature says little about how often any of this happens.
 
-## The model folder
+### The model folder
 
 Converted offline from the Hugging Face cache (snapshot `3764fa359b9082ea5a1e4a5e3ac3aaf6e9671636`) with mlx-lm 0.32.2
 and mlx 0.32.4: 4 bits, group size 64, mode affine, the settings in the `config.json` of `orion-lm-base`; 4.503 bits per
