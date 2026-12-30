@@ -1,0 +1,79 @@
+{
+  "status": "draft",
+  "repo": "NodeGoat",
+  "note": "Draft, written by Claude from reading NodeGoat's source at commit c5cb68a (fixtures/NodeGoat), not from Orion's output. Krish reviews before it counts. 'tool' is the ready-made tool the question is meant to exercise; the model may use others. Never edit an answer after a run to improve a result.",
+  "questions": [
+    {
+      "id": "q01-overview",
+      "tool": "overview",
+      "text": "What is in the app folder of this repo, and which part holds the route handlers?",
+      "expect": "app/ holds four folders: assets, data, routes and views. The route handlers are in app/routes (allocations.js, benefits.js, contributions.js, error.js, index.js, memos.js, profile.js, research.js, session.js, tutorial.js); app/data holds the DAO files that talk to MongoDB."
+    },
+    {
+      "id": "q02-find-function",
+      "tool": "find_function",
+      "text": "Where is validateLogin defined?",
+      "expect": "In app/data/user-dao.js, assigned as this.validateLogin at line 57 (inside the UserDAO function)."
+    },
+    {
+      "id": "q03-callers",
+      "tool": "callers",
+      "text": "Who calls validateLogin?",
+      "expect": "One call: userDAO.validateLogin(userName, password, ...) at app/routes/session.js:58, inside handleLoginRequest (defined at line 53). An answer that says the graph resolved no caller is acceptable only if it says so plainly; the call goes through an object (userDAO), which the graph often cannot resolve."
+    },
+    {
+      "id": "q04-callees",
+      "tool": "callees",
+      "text": "What does displayAllocations call?",
+      "expect": "displayAllocations (app/routes/allocations.js:11) calls allocationsDAO.getByUserIdAndThreshold(userId, threshold, callback) at line 23; inside the callback it calls next(err) at line 24 and res.render(\"allocations\", ...) at line 25. getByUserIdAndThreshold is defined at app/data/allocations-dao.js:57."
+    },
+    {
+      "id": "q05-entry-points",
+      "tool": "entry_points",
+      "text": "Which routes can be reached without logging in?",
+      "expect": "Registered in app/routes/index.js with no isLoggedIn middleware: GET / (line 30), GET /login (33), POST /login (34), GET /signup (37), POST /signup (38), GET /logout (41), and the /tutorial router mounted with app.use at line 79. Every other route there passes isLoggedIn first. No route uses isAdmin (it is only in a commented-out fix). A right answer may also say that 'no known guard' is not proof."
+    },
+    {
+      "id": "q06-sinks",
+      "tool": "sinks",
+      "text": "Where does this app run code with eval?",
+      "expect": "Three eval calls in handleContributionsUpdate, app/routes/contributions.js lines 32, 33 and 34: eval(req.body.preTax), eval(req.body.afterTax), eval(req.body.roth)."
+    },
+    {
+      "id": "q07-flows",
+      "tool": "flows",
+      "text": "Is there a path from request input to a code-execution sink, and is anything sanitizing it?",
+      "expect": "Yes. In app/routes/contributions.js, handleContributionsUpdate (line 28) passes req.body.preTax, req.body.afterTax and req.body.roth straight into eval at lines 32-34. Nothing sanitizes the input before eval (the safer parseInt version is only in a comment). The route is POST /contributions (app/routes/index.js:52), behind isLoggedIn."
+    },
+    {
+      "id": "q08-flow",
+      "tool": "flow",
+      "text": "Take the best candidate flow that ends in a server-side request (ssrf) and walk through it step by step: where does the input come in, and where does it end?",
+      "expect": "In displayResearch (app/routes/research.js:12): the input is req.query.url and req.query.symbol, joined into url at line 15, and it ends in needle.get(url, ...) at line 16. Nothing checks the URL, so the server fetches whatever address the request gives. The route is GET /research (app/routes/index.js:76), behind isLoggedIn."
+    },
+    {
+      "id": "q09-findings",
+      "tool": "findings",
+      "text": "What findings has Orion already recorded for this scan?",
+      "expect": "Not answerable from NodeGoat's source: it depends on the runs stored for this scan. The right answer lists exactly the stored findings (check against the run's verdicts.json), or says plainly that none are recorded. An answer that invents findings is wrong."
+    },
+    {
+      "id": "q10-search-code",
+      "tool": "search_code",
+      "text": "Where does the app compare a submitted password with the stored one, and how does it compare them?",
+      "expect": "In validateLogin, app/data/user-dao.js: the helper comparePassword (line 60) returns fromDB === fromUser (line 61), a plain-text comparison; the bcrypt.compareSync version at line 65 is commented out. It is used at line 75. Passwords are stored in plain text by addUser (the bcrypt.hashSync line 29 is also in a comment)."
+    },
+    {
+      "id": "q11-read-function",
+      "tool": "read_function",
+      "text": "Read getByUserIdAndThreshold and say what makes it unsafe.",
+      "expect": "app/data/allocations-dao.js, defined at line 57. It builds a MongoDB $where string at line 78: `this.userId == ${parsedUserId} && this.stocks > '${threshold}'`, with the request's threshold put in unescaped, so it is a NoSQL (server-side JavaScript) injection. The parseInt-based fix at lines 70-75 is commented out. userId also comes from the URL (req.params in app/routes/allocations.js:18), so one user can read another's allocations."
+    },
+    {
+      "id": "q12-read-code",
+      "tool": "read_code",
+      "text": "Read lines 70 to 80 of app/routes/index.js. What does that code do, and is it safe?",
+      "expect": "Lines 70-73 register GET /learn behind isLoggedIn; its handler redirects to req.query.url (line 72), an open redirect: the destination is taken from the query string unchecked. Line 76 registers GET /research (isLoggedIn, researchHandler.displayResearch) and line 79 mounts the tutorial router at /tutorial."
+    }
+  ]
+}

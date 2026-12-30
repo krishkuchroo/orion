@@ -12,6 +12,8 @@
 | top_p       | `ORION_LLM_TOP_P`    | none        | see `sampling`                          |
 | top_k       | `ORION_LLM_TOP_K`    | none        | see `sampling`                          |
 | seed        | `ORION_LLM_SEED`     | none        | see `sampling`                          |
+| prefill     | `ORION_LLM_PREFILL`  | none        | off (local model only; see `prefill_on`) |
+| json_mode   | `ORION_LLM_JSON_MODE` | none       | off (endpoint only)                     |
 
 The file is `$ORION_CONFIG`, else `~/.config/orion/orion.toml`. It is never looked for in the current
 directory or in a scanned repo, so a checkout cannot choose the model, the endpoint or the model folder.
@@ -61,6 +63,32 @@ class ModelConfig:
     top_p: float | None = None
     top_k: int | None = None
     seed: int | None = None
+    # ---- chat: reply format switches ----
+    # Start the local model's reply with the opening of the action format. None: not set, see `prefill_on`.
+    prefill: bool | None = None
+    # Ask an endpoint for a JSON object (`response_format`). Not every server knows it, so it is off unless set.
+    json_mode: bool = False
+    # ---- end chat ----
+
+
+# Whether the local model's reply is prefilled when the user set nothing. Off until it has been measured with
+# `scripts/agent_smoke.py` (same questions and seeds, before and after); turn it on with ORION_LLM_PREFILL=1.
+PREFILL_DEFAULT = False
+_SWITCH = {"1": True, "true": True, "yes": True, "on": True, "0": False, "false": False, "no": False, "off": False}
+
+
+def prefill_on(cfg: ModelConfig) -> bool:
+    """Whether the local model's replies start with the opening of the action format. Never for an endpoint."""
+    return cfg.provider == "local" and (PREFILL_DEFAULT if cfg.prefill is None else cfg.prefill)
+
+
+def _switch(env: Mapping, variable: str) -> bool | None:
+    text = (env.get(variable) or "").strip().lower()
+    if not text:
+        return None
+    if text not in _SWITCH:
+        raise ValueError(f"{variable} must be 1 or 0")
+    return _SWITCH[text]
 
 
 @dataclass(frozen=True)
@@ -155,7 +183,9 @@ def load_config(env: Mapping = os.environ, file: str | None = None) -> ModelConf
             chosen[name] = _sampling_value(name, env[variable], variable)
 
     api_key = (env.get("ORION_LLM_API_KEY") or "").strip() or None
-    return ModelConfig(provider=provider, api_key=api_key, context_cap=context_cap, **texts, **chosen)
+    return ModelConfig(provider=provider, api_key=api_key, context_cap=context_cap, **texts, **chosen,
+                       prefill=_switch(env, "ORION_LLM_PREFILL"),
+                       json_mode=bool(_switch(env, "ORION_LLM_JSON_MODE")))
 
 
 def _sampling_value(name: str, value, where: str):
