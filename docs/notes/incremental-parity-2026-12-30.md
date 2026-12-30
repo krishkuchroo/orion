@@ -2,32 +2,67 @@
 
 Plan 4, Task 7. Question: does a per-file (incremental) build give the same graph as a whole-repo build?
 
-## Status: the parity test is written and has NOT been run
+## Result (run 2026-12-30): no language passes, per-file parsing is off
 
-`tests/test_incremental_parity.py` (8 cases, slow, needs Joern) was not run in the build session. Joern
-builds were held for the combined test pass (four sessions on one 16 GB machine). So:
+`tests/test_incremental_parity.py` (8 cases, slow, Joern 4.0.569) was run three times with the same result
+each time. With per-file parsing forced on for the fixture's language:
 
-- **No language has passed parity yet.** `incremental.PER_FILE_FRONTENDS` is still `{"jssrc", "pythonsrc"}`
-  as the plan wrote it, which means per-file parsing is switched on without proof. This is the first thing
-  for the combined test pass to settle.
-- **No timings were measured.** The table the plan asks for (seconds for a full build and for a one-file
-  change, per fixture) is empty.
+| Case | NodeGoat (`jssrc`) | PyGoat (`pythonsrc`) |
+|---|---|---|
+| untouched repo, built twice from the cache | pass (217 FLOWS_TO) | pass (1075 FLOWS_TO) |
+| one route file touched | **fail** (`app/routes/index.js`) | pass (`introduction/urls.py`) |
+| one data file touched | pass (`app/data/user-dao.js`) | pass (`introduction/models.py`) |
+| five files touched | pass | **fail** (includes `introduction/apis.py`) |
 
-| Fixture | Full build (s) | One-file change (s) | Parity |
-|---|---|---|---|
-| NodeGoat (`jssrc`) | not measured | not measured | not run |
-| PyGoat (`pythonsrc`) | not measured | not measured | not run |
+So `incremental.PER_FILE_FRONTENDS` is now empty: `orion scan --incremental` and `orion review` parse the
+whole repo on every build (`fallback_reason`: "per-file parsing is not enabled for <frontend>") and write no
+cache. Their output is the output of a normal build. The two failing cases are marked `xfail` (strict) with
+the reason; the comparison was not changed. The test switches per-file parsing on for itself, so it keeps
+measuring. Final run: 6 passed, 2 xfailed in 153 s.
 
-Run it, holding the heavy-job lock:
+### Why it fails
 
-    ./.venv/bin/python -m pytest tests/test_incremental_parity.py -q -m slow
+Joern resolves calls and types across the whole repo. A changed file parsed alone in the mirror folder gets
+different callee names, and no first-party function has those names, so the link cannot be made by name.
 
-Then, per language (plan 4, Task 7, step 3): if it passes, it stays in `PER_FILE_FRONTENDS`. If it fails for
-a re-linking gap that can be fixed, fix it and rerun. If it fails because Joern resolves calls or types across
-the whole repo in a way one file alone cannot reproduce, remove that frontend from `PER_FILE_FRONTENDS` and
-mark its cases `xfail` with the reason. Do not weaken the comparison.
+- **`jssrc`, `app/routes/index.js`.** With the repo in view, `new SessionHandler(db)` points at
+  `app/routes/session.js::program:SessionHandler`. Alone, it points at an external stub named `session`
+  (same for the six other handlers: 7 extra stub methods). The `app.get(...)` / `app.use(...)` calls also
+  lose their resolved types (`express:Router:<returnValue>:get` and others), because `app` is a parameter
+  whose type comes from `server.js`. 33 call links differ, RESOLVES_TO is 2021 instead of 2047. FLOWS_TO
+  is the same, but the call graph is not, so 81 CandidateFlows get a different rank.
+- **`pythonsrc`, `introduction/apis.py`.** `from introduction.playground.ssrf import main` then
+  `main.ssrf_lab(x)`. With the repo in view the callee is `introduction/playground/ssrf/main.py:<module>.ssrf_lab`.
+  Alone, Joern guesses `introduction/playground/ssrf.py:<module>.main.ssrf_lab`. The call is not linked, 2
+  FLOWS_TO into `playground/ssrf/main.py` line 7 are lost, and 32 CandidateFlow ranks move.
 
-## What was checked instead (no Joern)
+The cases that pass do so because the files they touch make no call that is resolved through another file.
+That is luck of the case, not proof for the language.
+
+This is not a gap in the re-linking. Re-linking by name is right when the names are right; here the names
+themselves depend on what else Joern can see. Guessing the whole-repo name from the lone-file name would be
+a per-language heuristic with no way to prove it complete, so it was not done.
+
+### Timings (one run each, this machine, other heavy jobs stopped)
+
+Parse plus the graph steps up to `pathfind`, no Neo4j. "One file changed" is with per-file parsing forced
+on, which is NOT what Orion does today.
+
+| Fixture | Full build (s) | One file changed, per-file forced on (s) | Nothing changed, from cache (s) | Parity |
+|---|---|---|---|---|
+| NodeGoat (`jssrc`, 50 source files) | 7.2 | 6.0 (`app/data/user-dao.js`) | 0.3 | fails |
+| PyGoat (`pythonsrc`, 80 source files) | 8.1 | 6.8 (`introduction/models.py`) | 1.6 | fails |
+
+On repos this small, starting Joern costs most of the time, so parsing one file saves about a second. The
+saving on a large repo was not measured.
+
+### What would make it work (not built)
+
+Parse the changed files together with every file whose names they depend on, or keep Joern's whole-repo
+type information between builds. Neither is a small change, and either needs this test to pass with no
+xfail before a language goes back into `PER_FILE_FRONTENDS`.
+
+## Earlier check without Joern (before the test was run)
 
 One thing could be checked without running Joern: that splitting a whole-repo `segments.jsonl` by file and
 assembling it again loses nothing. This was run by hand on segment files that earlier stream builds had left
@@ -51,14 +86,12 @@ What this does and does not show:
 - The two segment files were leftovers whose origin was not recorded. Their counts match the pinned fixtures
   (217 and 1075), but treat the table as a check of the code, not as a measurement of the fixtures.
 
-## Known risks for the slow test to confirm or clear
+## Risks named before the run
 
-- A call from an unchanged file into a changed file is re-linked by the callee's `FULL_NAME`. If the changed
-  file's function was renamed or removed, the link is dropped; a whole-repo parse might instead point the call
-  at an external stub.
-- A call from a changed file into an unchanged file: parsed alone, Joern may name the callee differently
-  (for example `<unknownFullName>`) than it does with the whole repo in view. Then no first-party function
-  has that name and the call is not linked. This is the most likely cause of a parity failure.
+- A call from a changed file into an unchanged file is named differently when parsed alone: **confirmed**,
+  this is the failure above, for both languages.
+- A call from an unchanged file into a changed file whose function was renamed or removed is dropped, where
+  a whole-repo parse might point it at an external stub: not tested (the test only appends a blank line).
 - Files Joern ignores (for NodeGoat: `Gruntfile.js`, the test folders) are remembered as empty entries, so
   they are not parsed again.
 - A moved file is treated as a deleted file plus a new file, not as a reason for a full rebuild.

@@ -423,7 +423,8 @@ def _build_parser() -> argparse.ArgumentParser:
     # ---- incremental ----
     scan.add_argument("--incremental", action="store_true",
                       help="parse only the files that changed since the last build of this repo (per-file "
-                           "segment cache in ~/.cache/orion/segments); off by default")
+                           "segment cache in ~/.cache/orion/segments); off by default. No language has "
+                           "passed the parity test yet, so today every build still parses the whole repo")
     # ---- end incremental ----
     scan.add_argument("--run-dir", dest="run_dir", metavar="DIR",
                       help="write this run's progress.jsonl / run.json / verdicts.json into DIR "
@@ -490,7 +491,8 @@ def _build_parser() -> argparse.ArgumentParser:
     rev.add_argument("--no-model", dest="no_model", action="store_true",
                      help="never open a model: the report is the comparison alone")
     rev.add_argument("--no-incremental", dest="no_incremental", action="store_true",
-                     help="parse every file of both commits instead of only the changed ones")
+                     help="parse every file of both commits instead of only the changed ones (today that is "
+                          "what happens anyway: per-file parsing is switched off for every language)")
     rev.add_argument("--keep-scans", dest="keep_scans", action="store_true",
                      help="leave the two scans in Neo4j when done")
     # ---- end review -----------------------------------------------------------------------------

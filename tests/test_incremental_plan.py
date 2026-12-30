@@ -25,6 +25,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("ORION_REPO_ID", "test-repo")
     monkeypatch.delenv("ORION_INCREMENTAL_FULL_EVERY", raising=False)
     monkeypatch.setattr(incremental, "joern_version", lambda: "4.0")
+    # No frontend passed the parity test, so none is enabled; these tests switch one on to test the machinery.
+    monkeypatch.setattr(incremental, "PER_FILE_FRONTENDS", frozenset({"jssrc"}))
     parsed: list[list[str]] = []
     ids = itertools.count(1000, 1000)
 
@@ -53,6 +55,10 @@ def build(env, n=0):
 
 def names(path):
     return sorted(s["vertices"][0]["properties"]["FULL_NAME"] for s in S.read(path)[1])
+
+
+def test_no_frontend_is_enabled_until_it_passes_the_parity_test():
+    assert incremental.PER_FILE_FRONTENDS == frozenset()
 
 
 def test_a_frontend_that_is_not_enabled_parses_everything(env):

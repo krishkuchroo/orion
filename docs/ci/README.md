@@ -61,9 +61,11 @@ Orion parses the whole repository again, and says why in the report, when:
 
 Each commit still gets its own full graph in Neo4j. The cache only saves parsing.
 
-Whether a per-file build gives exactly the graph of a whole-repo build is checked by
-`tests/test_incremental_parity.py`. See `docs/notes/incremental-parity-2026-12-30.md` for what has and has
-not been measured. `--no-incremental` turns per-file parsing off.
+**Today per-file parsing is switched off for every language, so each review parses both commits whole and
+the cache saves nothing.** `tests/test_incremental_parity.py` checks whether a per-file build gives exactly
+the graph of a whole-repo build; on 2026-12-30 it did not, for JavaScript or for Python. See
+`docs/notes/incremental-parity-2026-12-30.md`. The rest of this section describes what happens once a
+language is switched on.
 
 The cache is never trimmed. Delete the folder (or change the cache key) to start over.
 

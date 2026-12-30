@@ -8,6 +8,7 @@ two-pass consumer (`stream_build.build_envelope(..., resume=True)`).
 Node ids differ between two Joern runs, so nothing that crosses a file may be kept by id. Calls are linked
 again by the callee's FULL_NAME. Whether that reproduces a whole-repo parse is a per-language question that
 only `tests/test_incremental_parity.py` answers; a language stays in PER_FILE_FRONTENDS only while it passes.
+Any other language is parsed whole on every build (`fallback_reason` says so).
 
 An entry (what `split_by_file` returns per path and the cache stores):
 
@@ -35,7 +36,14 @@ STUBS = ""
 _LOW_BITS = 31          # of a new node id; the high bits are a 32-bit hash of the file's path
 _STUB_PATH = "\x00stubs"
 
-PER_FILE_FRONTENDS: frozenset[str] = frozenset({"jssrc", "pythonsrc"})
+# Only frontends that passed tests/test_incremental_parity.py. None has (2026-12-30): Joern resolves calls and
+# types across the whole repo, and a file parsed alone gets other names for them.
+#   jssrc:     index.js alone links `new SessionHandler(db)` to a stub named `session`, not to
+#              `app/routes/session.js::program:SessionHandler`, and loses the types of `app.get(...)`.
+#   pythonsrc: apis.py alone names `main.ssrf_lab(x)` `introduction/playground/ssrf.py:<module>.main.ssrf_lab`,
+#              not `introduction/playground/ssrf/main.py:<module>.ssrf_lab`.
+# So every build parses the whole repo. See docs/notes/incremental-parity-2026-12-30.md.
+PER_FILE_FRONTENDS: frozenset[str] = frozenset()
 MAX_CHANGED_SHARE = 0.30
 RESOLUTION_FILES = ("package.json", "tsconfig.json", "requirements.txt", "pyproject.toml", "setup.py", "pom.xml",
                     "build.gradle")

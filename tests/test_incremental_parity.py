@@ -6,8 +6,9 @@ test_stream_build.py); no Neo4j. Run it on purpose, holding the heavy-job lock:
     ./.venv/bin/python -m pytest tests/test_incremental_parity.py -q -m slow
 
 Acting on the result (plan 4, Task 7): a language that fails because Joern's whole-repo call or type
-resolution cannot be reproduced per file is removed from `incremental.PER_FILE_FRONTENDS` and its cases are
-marked xfail with the reason. The comparison is never weakened to make it pass.
+resolution cannot be reproduced per file is removed from `incremental.PER_FILE_FRONTENDS` and its failing
+cases are marked xfail (strict) with the reason. The comparison is never weakened to make it pass. The test
+switches per-file parsing on for the fixture's language itself, so a language that is off is still measured.
 """
 from __future__ import annotations
 
@@ -33,7 +34,19 @@ TOUCH = {
              "five_files": ["introduction/views.py", "introduction/apis.py", "introduction/utility.py",
                             "challenge/views.py", "pygoat/urls.py"]},
 }
-CASES = [(fixture, name) for fixture in (NODEGOAT, PYGOAT) for name in TOUCH[fixture]]
+FRONTEND = {NODEGOAT: "jssrc", PYGOAT: "pythonsrc"}
+# Measured 2026-12-30 (docs/notes/incremental-parity-2026-12-30.md). The cases that pass do so only because
+# the files they touch make no call that Joern resolves through a file left out of the mirror.
+JS_GAP = ("jssrc resolves required modules and passed-in types only with the whole repo in view: index.js "
+          "parsed alone links `new SessionHandler(db)` to a stub named `session` and loses 26 resolved "
+          "`app.get`/`app.use` links, so 81 CandidateFlow ranks move. jssrc is not in PER_FILE_FRONTENDS.")
+PYTHON_GAP = ("pythonsrc resolves an imported module's functions only with the imported file in view: "
+              "apis.py parsed alone names main.ssrf_lab 'introduction/playground/ssrf.py:<module>.main.ssrf_lab', "
+              "so 2 FLOWS_TO into playground/ssrf/main.py are lost. pythonsrc is not in PER_FILE_FRONTENDS.")
+XFAIL = {(NODEGOAT, "one_route_file"): JS_GAP, (PYGOAT, "five_files"): PYTHON_GAP}
+CASES = [pytest.param(fixture, name, marks=[pytest.mark.xfail(reason=XFAIL[fixture, name], strict=True)]
+                      if (fixture, name) in XFAIL else [])
+         for fixture in (NODEGOAT, PYGOAT) for name in TOUCH[fixture]]
 
 
 @pytest.fixture
@@ -48,6 +61,8 @@ def repo(request, tmp_path, monkeypatch):
     shutil.copytree(fixture, copy, ignore=_SKIP, symlinks=True)
     monkeypatch.setenv("ORION_REPO_ID", f"parity-{Path(fixture).name}")
     monkeypatch.delenv("ORION_INCREMENTAL_FULL_EVERY", raising=False)
+    # The test measures per-file parsing for the fixture's language whether or not Orion has it switched on.
+    monkeypatch.setattr(incremental, "PER_FILE_FRONTENDS", incremental.PER_FILE_FRONTENDS | {FRONTEND[fixture]})
     return fixture, copy, cache.SegmentCache(str(tmp_path / "cache")), tmp_path
 
 
