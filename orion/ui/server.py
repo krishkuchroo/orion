@@ -193,15 +193,15 @@ def create_app(*, store, scans, db_factory, slot, static_dir: str, models_dir: s
             graph = {"ok": False, "detail": "This scan's graph is not in Neo4j on this machine."}
         else:
             graph = {"ok": True, "detail": None}
-        model = slot.state()
+        model_ok, model_detail = slot.available()
         if scans.active() is not None:
             chat = {"ok": False, "detail": "A scan is running. The chat model is unloaded until it finishes."}
         elif not graph["ok"]:
             chat = {"ok": False, "detail": graph["detail"]}
         elif not source["ok"]:
             chat = {"ok": False, "detail": source["detail"]}
-        elif not model["exists"]:
-            chat = {"ok": False, "detail": f"Chat model not found at {model['path']}."}
+        elif not model_ok:
+            chat = {"ok": False, "detail": model_detail}
         else:
             chat = {"ok": True, "detail": None}
         return {"source": source, "graph": graph, "chat": chat}
@@ -233,12 +233,16 @@ def create_app(*, store, scans, db_factory, slot, static_dir: str, models_dir: s
     @app.get("/api/health")
     def health():
         joern = os.path.join(config.JOERN_HOME, "joern-parse")
-        chat_dir, scan_dir = slot.path, os.path.join(models_dir, "orion-lm")
+        scan_dir = os.path.join(models_dir, "orion-lm")
+        # ---- chat: any configured model ----
+        chat_state = slot.state()
+        chat_detail = chat_state["path"] or f"{chat_state['name']} at {chat_state['host']}"
+        # ---- end chat ----
         claude = shutil.which("claude")
         return {
             "neo4j": neo4j_status(),
             "joern": {"ok": os.path.exists(joern), "detail": joern},
-            "models": {"chat": {"ok": os.path.isdir(chat_dir), "detail": chat_dir},
+            "models": {"chat": {"ok": slot.available()[0], "detail": chat_detail},
                        "scan": {"ok": os.path.isdir(scan_dir), "detail": scan_dir}},
             "claude_cli": {"ok": claude is not None, "detail": claude or "not on PATH"},
         }
@@ -419,7 +423,15 @@ def create_app(*, store, scans, db_factory, slot, static_dir: str, models_dir: s
         views = views_of(run_id, meta) or []
         pinned = next((v for v in views if v["n"] == finding), None) if finding is not None else None
         caps = capabilities(meta, summary_of(meta))
-        return {"suggestions": chat_mod.suggestions(views, pinned, caps["graph"]["ok"])}
+        # ---- chat: suggestions from the overlay ----
+        overview = None
+        if caps["graph"]["ok"]:
+            from orion.agent import tools as agent_tools
+            found = agent_tools.call(agent_tools.ToolContext(db=db(), scan_id=meta["scan_id"],
+                                                             repo_path=repo_of(meta) or ""), "overview", {})
+            overview = None if "error" in found else found      # no overlay: the questions are as before
+        # ---- end chat ----
+        return {"suggestions": chat_mod.suggestions(views, pinned, caps["graph"]["ok"], overview)}
 
     @app.get("/api/runs/{run_id}/chat")
     def chat_sessions(run_id: str):
@@ -479,6 +491,23 @@ def create_app(*, store, scans, db_factory, slot, static_dir: str, models_dir: s
     return app
 
 
+# ---- chat: any configured model ------------------------------------------------------------------
+def _chat_config(models_dir: str, env=os.environ):
+    """The chat model: what `orion.agent.config` says (ORION_LLM_* and the user's orion.toml). When nothing chose a
+    local folder and the default one is not there, `<models_dir>/orion-lm-base` is used if it exists, as before."""
+    import dataclasses
+
+    from orion.agent import config as agent_config
+
+    cfg = agent_config.load_config(env)
+    legacy = os.path.join(models_dir, "orion-lm-base")
+    if (cfg.provider == "local" and cfg.path == agent_config.default_path(env) and not os.path.isdir(cfg.path)
+            and os.path.isdir(legacy)):
+        cfg = dataclasses.replace(cfg, path=legacy)
+    return cfg
+# ---- end chat ------------------------------------------------------------------------------------
+
+
 def main(args) -> int:
     import uvicorn
 
@@ -492,7 +521,15 @@ def main(args) -> int:
     models = os.path.abspath(args.models)
     runs_root = os.path.abspath(os.path.join(".orion", "runs"))
 
-    slot = chat_mod.ModelSlot(os.path.join(models, "orion-lm-base"))
+    # ---- chat: any configured model ----
+    try:
+        slot = chat_mod.ModelSlot(_chat_config(models))
+    except ValueError as exc:
+        print(f"orion ui: {exc}")
+        return 2
+    if slot.state()["remote"]:
+        print(chat_mod.REMOTE_NOTICE.format(name=slot.state()["name"], host=slot.state()["host"]))
+    # ---- end chat ----
     # The chat model leaves memory before Joern and the scan model arrive (16 GB machine).
     scans = ScanManager(runs_root, models, on_start=slot.unload)
     store = runs_mod.RunStore([runs_root], examples)

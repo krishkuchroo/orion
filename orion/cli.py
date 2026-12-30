@@ -465,6 +465,23 @@ def _build_parser() -> argparse.ArgumentParser:
     pull.add_argument("--path", metavar="DIR", help="where to put it (default: ORION_LLM_PATH)")
     sub.add_parser("doctor", help="check Python, Docker, Neo4j, Joern and the model configuration")
     # ---- end agent ------------------------------------------------------------------------------
+
+    # ---- ask ------------------------------------------------------------------------------------
+    ask = sub.add_parser("ask", help="ask a question about a scanned repo and get a cited answer",
+                         description="Ask a question about one scan. Give --run RUN_DIR, or --scan-id ID with "
+                                     "--repo PATH. Steps go to stderr, the answer to stdout. Exit codes: 0 answered, "
+                                     "1 the model or a tool failed, 2 usage error.")
+    ask.add_argument("question")
+    ask.add_argument("--run", metavar="RUN_DIR", help="a run folder (.orion/runs/<scan_id>/<timestamp>); the scan id "
+                                                      "and repo come from its run.json")
+    ask.add_argument("--scan-id", dest="scan_id", metavar="ID", help="the scan to ask about (needs --repo)")
+    ask.add_argument("--repo", metavar="PATH", help="the scanned source, for the tools that read code")
+    ask.add_argument("--session", metavar="NAME", help="continue (or start) the session with this name")
+    ask.add_argument("--finding", type=int, metavar="N", help="ask about finding N of the run (needs --run)")
+    ask.add_argument("--max-steps", dest="max_steps", type=int, metavar="N", help="most tool calls (default 8)")
+    ask.add_argument("--json", dest="as_json", action="store_true",
+                     help="print the saved turn (answer, steps, citations) as JSON instead of the answer")
+    # ---- end ask --------------------------------------------------------------------------------
     return parser
 
 
@@ -494,6 +511,10 @@ def main(argv: list[str] | None = None) -> int:
         from . import doctor
         return doctor.run()
     # ---- end agent ----
+    # ---- ask ----
+    if args.cmd == "ask":
+        return _run_ask(args)
+    # ---- end ask ----
     return 0
 
 
@@ -577,3 +598,153 @@ def _run_index_exploits(args: argparse.Namespace) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+# ---- ask ----------------------------------------------------------------------------------------
+def _ask_step_line(step: dict) -> str:
+    """One line for one tool call: `[3] callers(function=save) 4 rows 0.2s`."""
+    def short(value) -> str:
+        text = " ".join(str(value).split())
+        return text if len(text) <= 60 else text[:59] + "…"
+
+    call = f"{step.get('kind')}({', '.join(f'{k}={short(v)}' for k, v in (step.get('args') or {}).items())})"
+    if step.get("error"):
+        what = f"error: {short(step['error'])}"
+    elif step.get("lines") is not None:
+        what = f"lines {step.get('start')}-{step.get('end')}"
+    elif step.get("row_count") is not None:
+        what = f"{step['row_count']} row{'' if step['row_count'] == 1 else 's'}" + (" (cut)" if step.get("truncated") else "")
+    else:
+        what = "ok"
+    return f"[{step.get('n')}] {call} {what} {step.get('wall_s')}s"
+
+
+def _run_ask(args: argparse.Namespace) -> int:
+    """`orion ask`: one question about one scan, through the shared agent loop (agent/chat.py). The session is
+    saved under the run folder, or under .orion/ask/<scan_id>/ when there is no run."""
+    import os
+    import re
+
+    def usage(message: str) -> int:
+        print(f"orion ask: {message}", file=sys.stderr)
+        return 2
+
+    question = (args.question or "").strip()
+    if not question:
+        return usage("the question is empty")
+    if args.max_steps is not None and args.max_steps < 1:
+        return usage("--max-steps must be 1 or more")
+
+    verdicts = None
+    if args.run:
+        if args.scan_id or args.repo:
+            return usage("give --run RUN_DIR, or --scan-id ID with --repo PATH, not both")
+        run_dir = args.run
+        try:
+            info = json.loads((Path(run_dir) / "run.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            info = None
+        if not isinstance(info, dict) or not isinstance(info.get("scan_id"), str) or not info["scan_id"]:
+            return usage(f"{run_dir} is not a run folder with a scan id (no usable run.json)")
+        scan_id, repo = info["scan_id"], info.get("repo") if isinstance(info.get("repo"), str) else ""
+        if repo and not os.path.isdir(repo):
+            print(f"orion ask: the scanned source is not at {repo}; the tools that read code will say so",
+                  file=sys.stderr)
+            repo = ""
+        for name in ("verdicts.json", "findings.json"):
+            try:
+                data = json.loads((Path(run_dir) / name).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, list):
+                verdicts = [v for v in data if isinstance(v, dict)]
+                break
+    elif args.scan_id and args.repo:
+        scan_id, repo = args.scan_id, args.repo
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", scan_id):
+            return usage("--scan-id is not a scan id")
+        if not os.path.isdir(repo):
+            return usage(f"--repo {repo} is not a folder")
+        run_dir = os.path.join(".orion", "ask", scan_id)
+    else:
+        return usage("give --run RUN_DIR, or --scan-id ID with --repo PATH")
+    repo = os.path.abspath(repo) if repo else ""
+
+    known_files = None
+    if repo:
+        from .ui import repo as repo_files      # no web extra needed: this module only walks the folder
+        known_files = set(repo_files.source_files(repo))
+
+    finding = None
+    if args.finding is not None:
+        if not args.run:
+            return usage("--finding needs --run: findings belong to a run")
+        from .ui import findings as findings_mod
+        views = findings_mod.views(verdicts or [], known_files, repo or None)
+        finding = next((v for v in views if v["n"] == args.finding), None)
+        if finding is None:
+            have = f"this run has findings 1 to {len(views)}" if views else "this run has no findings"
+            return usage(f"there is no finding {args.finding}; {have}")
+
+    from .agent import chat as agent_chat, config as llm_config, models, sessions
+    from .agent.tools import ToolContext
+    try:
+        name, n = args.session or time.strftime("ask-%Y%m%dT%H%M%S"), 1
+        session = sessions.ChatSession(run_dir, name)
+        while not args.session and os.path.exists(session.path):      # a new question never joins an old session
+            n += 1
+            session = sessions.ChatSession(run_dir, f"{name}-{n}")
+    except ValueError:
+        return usage("--session may only have letters, digits, - and _ (40 at most)")
+    try:
+        cfg = llm_config.load_config()
+    except ValueError as exc:
+        return usage(str(exc))
+
+    from .graphdb import GraphDB
+    model = db = None
+    seen = {"answer": None, "error": None}
+
+    def emit(kind: str, payload: dict) -> None:
+        if kind == "step":
+            print(_ask_step_line(payload), file=sys.stderr, flush=True)
+        elif kind == "notice":
+            print(payload["text"], file=sys.stderr, flush=True)
+        elif kind in seen:
+            seen[kind] = payload
+
+    try:
+        model = models.open_model(cfg, repo_path=repo or None)
+        info = agent_chat.model_info(model)
+        print(f"model: {info['name']} ({'remote' if info['remote'] else 'on this machine'}); session: {session.id}",
+              file=sys.stderr, flush=True)
+        db = GraphDB()
+        budget = agent_chat.CHAT_BUDGET if args.max_steps is None else agent_chat.with_steps(
+            agent_chat.CHAT_BUDGET, args.max_steps)
+        agent_chat.answer(model, ToolContext(db=db, scan_id=scan_id, repo_path=repo), session, question, finding,
+                          emit, lambda: False, known_files=known_files, budget=budget)
+    except KeyboardInterrupt:
+        print("orion ask: stopped", file=sys.stderr)
+        return 1
+    except Exception as exc:  # noqa: BLE001 -- the model or the database could not be opened: one line, exit 1
+        print(f"orion ask: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        for thing, close in ((model, "unload"), (db, "close")):
+            if thing is not None and callable(getattr(thing, close, None)):
+                try:
+                    getattr(thing, close)()
+                except Exception:  # noqa: BLE001 -- the answer is already out
+                    pass
+
+    if seen["error"]:
+        print(f"orion ask: {seen['error']['text']}", file=sys.stderr)
+    if args.as_json:
+        print(json.dumps(session.turns()[-1], indent=2, ensure_ascii=False))
+    elif seen["answer"]:
+        print(seen["answer"]["text"])
+        loose = [f"{c['file']}:{c['line']}" for c in seen["answer"]["citations"] if not c["grounded"]]
+        if loose:
+            print(f"\nNot shown by any tool result (ungrounded): {', '.join(loose)}")
+    return 0 if seen["answer"] else 1
+# ---- end ask ------------------------------------------------------------------------------------

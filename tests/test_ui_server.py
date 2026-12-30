@@ -139,7 +139,8 @@ def env(tmp_path, monkeypatch):
         pass
     e = Env()
     e.db, e.scans = FakeDB(), FakeScans()
-    e.model = FakeModel(["It runs exec at pkg/a.go:9."])
+    e.model = FakeModel(['{"action":"read_code","file":"pkg/a.go","start":9,"end":9}',
+                         json.dumps({"action": "final", "answer": "It runs exec at pkg/a.go:9."})])
     e.slot = chat.ModelSlot(str(models / "orion-lm-base"), loader=lambda path: e.model)
     e.store = RunStore([str(tmp_path / "runs")], os.path.join(ROOT, "examples"))
     e.app = server.create_app(store=e.store, scans=e.scans, db_factory=lambda: e.db, slot=e.slot,
@@ -318,6 +319,21 @@ def test_suggestions_route(env):
     assert "How does input reach pkg/a.go:9?" in s and "What calls pkg.f?" in s
 
 
+def test_suggestions_route_adds_the_overlay_questions(env, monkeypatch):
+    from orion.agent import tools as agent_tools
+    asked = []
+
+    def call(ctx, name, args):
+        asked.append((ctx.scan_id, name, args))
+        return {"path": "", "kind": "repo", "counts": {"n_unguarded": 0, "n_routes_unguarded": 8}}
+    monkeypatch.setattr(agent_tools, "call", call)
+    s = env.client.get(f"/api/runs/{env.run_id}/chat/suggestions").json()["suggestions"]
+    assert "Which routes have no guard?" in s and asked == [("d" * 40, "overview", {})]
+    monkeypatch.setattr(agent_tools, "call", lambda ctx, name, args: {"error": "this scan has no overlay"})
+    plain = env.client.get(f"/api/runs/{env.run_id}/chat/suggestions").json()["suggestions"]
+    assert plain and not any("guard" in q for q in plain)
+
+
 def test_repo_inspect_and_scan_start_and_stop_routes(env):
     info = env.client.post("/api/repo/inspect", json={"input": env.repo}).json()
     assert info["kind"] == "path" and info["frontend"] == "golang" and info["engines"]["lm"]["available"] is False
@@ -343,7 +359,22 @@ def test_scan_start_unloads_nothing_itself_and_reports_busy(env, monkeypatch):
 
 def test_model_route(env):
     m = env.client.get("/api/model").json()
-    assert m["loaded"] is False and m["exists"] is True and m["path"].endswith("orion-lm-base")
+    assert m["loaded"] is False and m["path"].endswith("orion-lm-base")
+    assert set(m) == {"loaded", "busy", "name", "provider", "remote", "path", "host"}
+    assert (m["name"], m["provider"], m["remote"], m["host"]) == ("orion-lm-base", "local", False, None)
+
+
+def test_chat_config_uses_the_configured_model_and_falls_back_to_the_models_folder(tmp_path):
+    models = tmp_path / "models"
+    (models / "orion-lm-base").mkdir(parents=True)
+    env = {"XDG_CACHE_HOME": str(tmp_path / "cache"), "ORION_CONFIG": str(tmp_path / "orion.toml")}
+    (tmp_path / "orion.toml").write_text("")
+    assert server._chat_config(str(models), env).path == str(models / "orion-lm-base")      # nothing chosen
+    chosen = server._chat_config(str(models), {**env, "ORION_LLM_PATH": "/elsewhere/model"})
+    assert chosen.path == "/elsewhere/model"
+    remote = server._chat_config(str(models), {**env, "ORION_LLM_PROVIDER": "openai", "ORION_LLM_MODEL": "big",
+                                               "ORION_LLM_BASE_URL": "https://api.example.com/v1"})
+    assert (remote.provider, remote.model) == ("openai", "big")
 
 
 def test_files_route_filters(env):
