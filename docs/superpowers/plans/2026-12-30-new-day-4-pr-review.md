@@ -10,6 +10,15 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-30-new-day-design.md` (section 8.3). Depends on plan 1 (foundation) being merged into `new-day`.
 
+## Read first: what the foundation actually built
+
+`docs/notes/new-day-foundation-facts.md` lists where the merged foundation (pull request 9) differs from what this plan assumed, and the machine rules all four sessions share. **Where this plan and that note disagree, the note wins.** Measured results are in `docs/notes/agent-smoke-2026-12-30.md`, `docs/notes/flowbench-2026-12-30.md` and `docs/notes/new-day-graph-gaps.md`. Changes that matter most to this plan:
+
+- `entry_points` rows: `kind: "route"` (one per registration; `function` can be null and the same function can repeat) then `kind: "entry"`. `flow.entry` is a list. Check `truncated` even at limit 1000.
+- `scans.mark_complete(**extra)` takes scalars only: store incremental stats as JSON text.
+- `guarded` is "true"/"false" only for recognised registration shapes; everything else is "unknown". A route going from "true" to "unknown" is not a removed guard: report `removed_guard` and `unguarded_entry_point` only on a definite "false" or a guard name that is gone, and add a test for the "true" to "unknown" case reporting nothing.
+- After `orion reanalyze`, call roles and counts are from the last full build. The review must compare two full builds (or two incremental builds that passed the parity check), never a reanalyzed scan.
+
 ## Global Constraints
 
 - Branch `new-day-pr-review`, cut from `new-day` after the foundation merge, in its own worktree. Pull request into `new-day`. Push only to `krish`.

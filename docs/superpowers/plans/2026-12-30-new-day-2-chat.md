@@ -10,6 +10,16 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-30-new-day-design.md` (sections 6 and 8.1). Depends on plan 1 (foundation) being merged into `new-day`.
 
+## Read first: what the foundation actually built
+
+`docs/notes/new-day-foundation-facts.md` lists where the merged foundation (pull request 9) differs from what this plan assumed, and the machine rules all four sessions share. **Where this plan and that note disagree, the note wins.** Measured results are in `docs/notes/agent-smoke-2026-12-30.md`, `docs/notes/flowbench-2026-12-30.md` and `docs/notes/new-day-graph-gaps.md`. Changes that matter most to this plan:
+
+- A run ends only on a whole-reply `{"action": "final", "answer": ...}`. Prose is a misstep. Any test in this plan that ends a run on a prose reply must end on a `final` action instead.
+- `on_token` streams the model's JSON. The chat must show only the text inside the `"answer"` string as it arrives (decode the JSON string incrementally, including escapes) and show nothing for tool-call replies. The SSE `token` events keep their meaning for the UI: answer text only.
+- Citations: join the `seen_text` of the session's runs; never add user text or earlier answers.
+- The suggestions task also offers `"Which routes have no guard?"` from `n_routes_unguarded` (see Task 6).
+- **Added task (do it after Task 2, before the question set): reply prefill for the local model.** The base 4B model answers in prose first in 14 of 15 runs and needs a correction turn (about 1.7 times the time and tokens). In the MLX adapter only, start the model's reply with the opening of the action format so it cannot begin in prose, behind a `ModelConfig` switch that is on for the local provider. For `OpenAICompatModel`, pass a JSON response format only when a config switch asks for it (default off; not every server supports it). Measure with `scripts/agent_smoke.py`, same five questions and seeds 0-2, before and after; report right / partly / wrong by hand, wrong-format replies, and seconds, in `docs/notes/`. One round: no prompt changes, and if prefill makes answers worse, leave it off by default and say so.
+
 ## Global Constraints
 
 - Branch `new-day-chat`, cut from `new-day` after the foundation merge, in its own worktree. Pull request into `new-day`. Push only to `krish`.

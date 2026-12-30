@@ -10,6 +10,16 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-30-new-day-design.md` (section 8.2). Depends on plan 1 (foundation) being merged into `new-day`.
 
+## Read first: what the foundation actually built
+
+`docs/notes/new-day-foundation-facts.md` lists where the merged foundation (pull request 9) differs from what this plan assumed, and the machine rules all four sessions share. **Where this plan and that note disagree, the note wins.** Measured results are in `docs/notes/agent-smoke-2026-12-30.md`, `docs/notes/flowbench-2026-12-30.md` and `docs/notes/new-day-graph-gaps.md`. Changes that matter most to this plan:
+
+- Work-item text placed in the user message is not in `seen_text`. Either have the model look the item up, or render the item with `protocol.render_result`, add it to the evidence and pass `allow_final_without_lookup=True`. Pick one and test that a lead resting only on unshown text is dropped.
+- `entry_points` returns `kind: "route"` rows and `kind: "entry"` rows; Task 2 already covers both.
+- The two top-ranked NodeGoat flows have `sink_match: "text"`: the "sink" is a whole function body whose text contains a sink word. `rank` itself must not change. Before fixing the work-list order, count name-matched and text-matched flows in the first 50 on NodeGoat and PyGoat and report it; then choose between plain rank order and name-matched first, and write down the numbers behind the choice.
+- Expect the base 4B model to reply in prose first and to read "unknown" as "unguarded". Set `INVESTIGATE_BUDGET` and `VERIFY_BUDGET` missteps from what you measure, not from the plan's guess, and never let a correction turn count as evidence. The verifier must check a claimed "unguarded" against the tool's value.
+- Flowbench passes 5 of 21 strict. The agent engine inherits the graph's candidate flows, so its recall is bounded by them; report what the engine finds, do not tune toward a target.
+
 ## Global Constraints
 
 - Branch `new-day-scan`, cut from `new-day` after the foundation merge, in its own worktree. Pull request into `new-day`. Push only to `krish`.
