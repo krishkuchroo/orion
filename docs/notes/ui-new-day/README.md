@@ -47,3 +47,28 @@ Written 2026-12-30 by the plan 5 (web app) session, branch `new-day-ui`.
   otherwise it reads "No explanation was recorded for this change."
 - The `overview` tool's children carry no counts, so the server endpoint adds `counts` to each
   child with one read-only query per kind (`null` when the graph has none).
+
+## Rebuild to the chosen design (2026-12-30)
+
+Krish picked direction E (Data flow) from `docs/mockups/new-day/` and asked for: dark, a softer tone,
+far less text, lighter content, and ease of use, with the Ask box always in view and labelled
+highlights in the code. The seven screens were rebuilt to that.
+
+- **One soft dark theme.** `ui/src/styles/tokens.css`; the contrast test checks every text pairing
+  at 4.5 to 1. Type is Geist at 16px, never below 15px.
+- **Ask box on every screen.** `AskDock` sits at the bottom of the frame; a typed or suggested
+  question opens the Ask screen and asks it there. On a finding it asks about that finding. `/`
+  focuses it.
+- **Findings.** One tab per verdict (opens on Confirmed), one line per finding.
+- **A finding.** `FlowCode` shows the code for every step of the path: coloured line, the step's
+  number, a label above it. The numbers match the step list on the left. Under the last step an
+  amber note states the issue as it was reported (the finding's title). The server sends no
+  separate "where the check is missing" position, so the note sits at the last step of the path.
+- **Reviews** are read from the server's own folder and from `.orion/reviews` inside every repo a
+  run was made on, which is where `orion review` writes. `warnings` are shown.
+- **Held review findings fixed:** retry while streaming, retry keeping the failed answer, a stream
+  that closes without `done`, the stop reply, scan state per run, stale data on a new address,
+  graph-down wording, a model with no `remote` field, unknown guards on cards, a flow's `warning`,
+  the hard-coded 30, an error boundary, answer announcements and list roles.
+
+Not done: the Playwright specs in `ui/e2e/` still target the first layout and have never been run.

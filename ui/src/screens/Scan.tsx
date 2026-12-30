@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useState } from "react";
+import { Icon } from "../components/Icon";
 import { PhaseProgress } from "../components/PhaseProgress";
 import { Problem } from "../components/Problem";
 import { api, ApiError, sse } from "../lib/api";
@@ -59,8 +60,9 @@ export function Scan({ run, detail }: { run: string; detail: RunDetail | null })
   async function stop() {
     setStopping(true);
     try {
-      await api.stopScan(run);
-      setStopped(true);
+      const out = await api.stopScan(run);
+      // `stopped: false` means there was nothing left to stop: the scan had already ended by itself.
+      setStopped(out?.stopped !== false);
       setConfirming(false);
       await loadRuns();
       setRound((r) => r + 1);
@@ -74,7 +76,8 @@ export function Scan({ run, detail }: { run: string; detail: RunDetail | null })
   return (
     <>
       <a className="back" href={build({ name: "home" })}>
-        &larr; All runs
+        <Icon name="left" size={14} />
+        All runs
       </a>
       <div className="page-head">
         <div>
@@ -82,7 +85,7 @@ export function Scan({ run, detail }: { run: string; detail: RunDetail | null })
             {HEAD[state]}
             {detail?.name ? `: ${detail.name}` : ""}
           </h1>
-          <p className="lede wrap">{detail?.repo ?? ""}</p>
+          {detail?.repo && <p className="lede wrap mono">{detail.repo}</p>}
         </div>
         {state === "done" && (
           <a className="btn primary" href={build({ name: "findings", run })}>
@@ -126,20 +129,15 @@ export function Scan({ run, detail }: { run: string; detail: RunDetail | null })
           )}
         </div>
       )}
-      {state === "done" && (
-        <p style={{ marginTop: 16 }}>
-          The scan is finished. <a href={build({ name: "findings", run })}>See findings</a>
-        </p>
-      )}
       {log.length > 0 && (
-        <section className="section">
-          <h2>Log</h2>
+        <details className="more" style={{ marginTop: 24 }}>
+          <summary>Log</summary>
           <div className="card log" tabIndex={0} aria-label="Scan log">
             {log.map((line, i) => (
               <div key={i}>{line}</div>
             ))}
           </div>
-        </section>
+        </details>
       )}
     </>
   );

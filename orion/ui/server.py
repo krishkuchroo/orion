@@ -541,25 +541,43 @@ def create_app(*, store, scans, db_factory, slot, static_dir: str, models_dir: s
     def get_flow(run_id: str, flow_id: str):
         return tool(run_id, "flow", {"flow_id": flow_id})[0]
 
-    def read_review(review_id: str) -> dict | None:
-        """The stored review, or None when it is missing, unreadable, or not really inside the directory."""
-        root = os.path.realpath(reviews_dir)
-        path = os.path.realpath(os.path.join(root, review_id, "review.json"))
-        if not path.startswith(root + os.sep) or not os.path.isfile(path):
-            return None
+    def review_roots() -> list[str]:
+        """Where reviews are looked for: the server's own folder, then `.orion/reviews` inside every repo a run
+        was made on (`orion review` writes there by default)."""
+        roots = [os.path.realpath(reviews_dir)]
         try:
-            with open(path, encoding="utf-8") as fh:
-                data = json.load(fh)
-        except (OSError, ValueError, RecursionError):
-            return None
-        return data if isinstance(data, dict) else None
+            repos = [r.get("repo") for r in store.list()]
+        except Exception:  # noqa: BLE001 - a broken run store must not hide the reviews that can be read
+            repos = []
+        for repo in repos:
+            root = os.path.realpath(os.path.join(repo, ".orion", "reviews")) if repo else None
+            if root and root not in roots:
+                roots.append(root)
+        return roots
+
+    def read_review(review_id: str) -> dict | None:
+        """The stored review, or None when it is missing, unreadable, or not really inside a reviews folder."""
+        for root in review_roots():
+            path = os.path.realpath(os.path.join(root, review_id, "review.json"))
+            if not path.startswith(root + os.sep) or not os.path.isfile(path):
+                continue
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError, RecursionError):
+                continue
+            if isinstance(data, dict):
+                return data
+        return None
 
     @app.get("/api/reviews")
     def list_reviews():
-        try:
-            names = os.listdir(reviews_dir)
-        except OSError:
-            names = []
+        names: list[str] = []
+        for root in review_roots():
+            try:
+                names += [n for n in os.listdir(root) if n not in names]
+            except OSError:
+                pass
         rows = []
         for name in names:
             data = read_review(name) if REVIEW_ID.match(name) else None

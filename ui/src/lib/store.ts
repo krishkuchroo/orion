@@ -12,6 +12,8 @@ interface AppState {
   run: RunDetail | null;
   runId: string | null;
   runError: string | null;
+  /** A question typed into the Ask box on another screen, waiting for the Ask screen to ask it. */
+  pending: { run: string; text: string; finding?: number } | null;
   loadRuns: () => Promise<void>;
   loadModel: () => Promise<void>;
   loadRun: (id: string | null) => Promise<void>;
@@ -28,6 +30,7 @@ export const useApp = create<AppState>((set, get) => ({
   run: null,
   runId: null,
   runError: null,
+  pending: null,
 
   async loadRuns() {
     try {

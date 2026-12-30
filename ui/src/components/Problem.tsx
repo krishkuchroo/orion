@@ -5,7 +5,7 @@ export const REBUILD = "orion scan <repo>";
 
 /** Why something could not be shown, and what to do about it. Never a spinner. */
 export function Problem({ error, what, onRetry }: { error: ApiError; what: string; onRetry?: () => void }) {
-  const graphDown = error.status === 503 || /neo4j|graph unavailable|not reachable/i.test(error.detail);
+  const graphDown = /neo4j|graph unavailable|graph database|not reachable/i.test(error.detail);
   const noOverlay = error.status === 409 && /orion scan/.test(error.detail);
   const serverDown = error.status === 0;
   return (

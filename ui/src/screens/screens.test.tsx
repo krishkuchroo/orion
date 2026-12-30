@@ -3,7 +3,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
+import { ErrorBoundary } from "../components/ErrorBoundary";
+import { mergeWindows } from "../components/FlowCode";
 import { modelLabel } from "../components/ModelBadge";
+import { ZoomCard } from "../components/ZoomCard";
 import { APISERVER, NODEGOAT, setFlags } from "../fixtures/index";
 import { configure } from "../lib/api";
 import { useApp } from "../lib/store";
@@ -16,7 +19,7 @@ async function open(hash: string, flags: string[] = []) {
   setFlags(flags);
   window.location.hash = hash;
   const view = render(<App />);
-  await screen.findByRole("banner");
+  await screen.findByRole("navigation", { name: "Sections" });
   return view;
 }
 
@@ -24,7 +27,7 @@ beforeEach(() => {
   configure({ fixtures: true, delay: 0 });
   window.scrollTo = () => undefined;
   localStorage.clear();
-  useApp.setState({ runs: null, active: null, model: null, run: null, runId: null, runError: null, runsError: null, modelError: null });
+  useApp.setState({ runs: null, active: null, model: null, run: null, runId: null, runError: null, runsError: null, modelError: null, pending: null });
 });
 
 afterEach(() => {
@@ -38,9 +41,12 @@ describe("findings", () => {
     await open(`#/r/${APISERVER}`);
     expect(await screen.findByRole("heading", { name: "Findings" })).toBeTruthy();
     const counts = await screen.findByLabelText("Findings by verdict");
-    expect(counts.textContent).toContain("8 findings");
-    expect(counts.textContent).toContain("5 confirmed");
-    expect(counts.textContent).toContain("3 rejected");
+    expect(counts.textContent).toContain("Confirmed 5");
+    expect(counts.textContent).toContain("Rejected 3");
+    expect(counts.textContent).toContain("All 8");
+    // it opens on what was confirmed; the rest is one click away
+    expect(within(screen.getByRole("list", { name: "Findings" })).getAllByRole("listitem")).toHaveLength(5);
+    expect(screen.getByRole("button", { name: /Confirmed 5/ }).getAttribute("aria-pressed")).toBe("true");
     const first = within(screen.getByRole("list", { name: "Findings" })).getAllByRole("listitem")[0];
     expect(within(first).getByText("Confirmed")).toBeTruthy();
     expect(within(first).getByText(/\.go:\d+/)).toBeTruthy();
@@ -48,47 +54,59 @@ describe("findings", () => {
 
   it("keeps the server's order", async () => {
     await open(`#/r/${NODEGOAT}/findings`);
+    fireEvent.click(await screen.findByRole("button", { name: /^All/ }));
     const rows = within(await screen.findByRole("list", { name: "Findings" })).getAllByRole("listitem");
-    expect(rows.map((r) => r.querySelector(".verdict")!.textContent)).toEqual(["Confirmed", "Unclear", "Unclear", "Rejected", "Check failed"]);
+    expect(rows.map((r) => r.querySelector(".sev .visually-hidden")!.textContent)).toEqual(["Confirmed", "Unclear", "Unclear", "Rejected", "Check failed"]);
     expect(within(rows[2]).getByText("Location not recorded")).toBeTruthy();
   });
 
-  it("says plainly when a run has no findings, and offers Ask and Graph", async () => {
+  it("says plainly when a run has no findings, and offers the graph and the Ask box", async () => {
     await open("#/r/empty/findings");
     expect(await screen.findByText("No findings in this run.")).toBeTruthy();
     const main = screen.getByRole("main");
-    expect(within(main).getByRole("link", { name: "Ask about this repo" }).getAttribute("href")).toBe("#/r/empty/ask");
+    expect(screen.getByPlaceholderText("Ask about this repo")).toBeTruthy();
     expect(within(main).getByRole("link", { name: "Look at the graph" }).getAttribute("href")).toBe("#/r/empty/graph");
   });
 
   it("still renders with the graph database stopped", async () => {
     await open(`#/r/${APISERVER}/findings`, ["graph-down"]);
-    expect((await screen.findByLabelText("Findings by verdict")).textContent).toContain("5 confirmed");
+    expect((await screen.findByLabelText("Findings by verdict")).textContent).toContain("Confirmed 5");
   });
 
   it("shows a long title and path in full on hover", async () => {
     await open("#/r/long/findings");
     const row = within(await screen.findByRole("list", { name: "Findings" })).getAllByRole("listitem")[0];
-    expect(row.querySelector(".row-title")!.getAttribute("title")!.length).toBeGreaterThanOrEqual(300);
-    expect(row.querySelector(".chip")!.getAttribute("title")!.length).toBeGreaterThanOrEqual(180);
+    expect(row.querySelector(".title")!.getAttribute("title")!.length).toBeGreaterThanOrEqual(300);
+    expect(row.querySelector(".where")!.getAttribute("title")!.length).toBeGreaterThanOrEqual(180);
   });
 });
 
 describe("finding detail", () => {
-  it("shows the reason, the code with the line marked, and the path with roles", async () => {
+  it("shows why it was confirmed, the code with each step labelled, and the path with roles", async () => {
     await open(`#/r/${NODEGOAT}/findings/1`);
     expect(await screen.findByRole("heading", { name: "Request body is passed to eval in the contributions handler" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Why it was confirmed" })).toBeTruthy();
     const marked = await waitFor(() => {
-      const el = document.querySelector(".code-line.marked");
+      const el = document.querySelector(".ln.sink");
       expect(el).toBeTruthy();
       return el!;
     });
     expect(marked.getAttribute("data-line")).toBe("32");
     expect(marked.textContent).toContain("eval(req.body.preTax)");
-    const steps = document.querySelectorAll(".steps > li");
-    expect([...steps].map((s) => s.querySelector(".role")!.textContent)).toEqual(["Source", "Sink"]);
-    expect(screen.getByRole("link", { name: "Ask about this" }).getAttribute("href")).toBe(`#/r/${NODEGOAT}/ask?finding=1`);
+    // the number on the code line is the number of the step in the list
+    expect(marked.querySelector(".mk")!.textContent).toBe("2");
+    const steps = within(screen.getByRole("list", { name: "Steps of the path" })).getAllByRole("listitem");
+    expect(steps.map((s) => s.querySelector(".role")!.textContent)).toEqual(["Source", "Sink"]);
+    expect(steps.map((s) => s.querySelector(".n")!.textContent)).toEqual(["1", "2"]);
+    // every step has its label in the code, and the flaw is noted under the last one
+    const notes = [...document.querySelectorAll(".cb .note")].map((x) => x.textContent!);
+    expect(notes[0]).toMatch(/^Source/);
+    expect(notes.some((t) => /^Sink/.test(t))).toBe(true);
+    expect(document.querySelector(".note.gap")!.textContent).toContain("The issue");
+    expect(document.querySelector(".note.gap")!.textContent).toContain("Request body is passed to eval");
+    expect(document.querySelector(".note.gap")!.previousElementSibling).toBe(marked);
+    // asking about this finding is one field away
+    expect(screen.getByPlaceholderText("Ask about this finding")).toBeTruthy();
   });
 
   it("says so when the location was not recorded", async () => {
@@ -100,7 +118,7 @@ describe("finding detail", () => {
   it("still renders with the graph database stopped", async () => {
     await open(`#/r/${APISERVER}/findings/1`, ["graph-down"]);
     expect(await screen.findByRole("heading", { name: "Why it was confirmed" })).toBeTruthy();
-    await waitFor(() => expect(document.querySelector(".code-line.marked")!.getAttribute("data-line")).toBe("300"));
+    await waitFor(() => expect(document.querySelector('.ln[aria-current="true"]')!.getAttribute("data-line")).toBe("300"));
   });
 });
 
@@ -139,8 +157,11 @@ describe("ask", () => {
     setFlags([]); // the connection is back
     fireEvent.click(retry);
     expect(await screen.findByRole("button", { name: /app\/routes\/contributions\.js:32/ })).toBeTruthy();
-    expect(screen.queryByText(/The connection to the server was lost/)).toBeNull();
-    expect(screen.getAllByText("Where does request data reach eval?")).toHaveLength(1);
+    // the answer that failed stays where it was; the new one is added below it
+    expect(screen.getAllByText(/The connection to the server was lost/)).toHaveLength(1);
+    const turns = within(screen.getByRole("list", { name: "Conversation" })).getAllByText("Where does request data reach eval?");
+    expect(turns).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   it("says which finding a pinned question is about", async () => {
@@ -231,7 +252,7 @@ describe("reviews", () => {
     await open("#/reviews");
     const rows = within(await screen.findByRole("list", { name: "Reviews" })).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
-    expect(rows[0].textContent).toContain("main → feature/export");
+    expect(rows[0].textContent).toContain("main to feature/export");
     expect(rows[0].textContent).toContain("shop-api");
     expect(rows[0].textContent).toContain("2026");
     expect(rows[0].textContent).toContain("1 new data flow to a sink");
@@ -268,7 +289,7 @@ describe("reviews", () => {
 
 describe("connect and scan", () => {
   const check = async (value: string) => {
-    fireEvent.change(await screen.findByLabelText("Folder path or git URL"), { target: { value } });
+    fireEvent.change(await screen.findByLabelText("Folder on this machine, or a git address"), { target: { value } });
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
   };
 
@@ -313,18 +334,18 @@ describe("connect and scan", () => {
     expect(screen.queryByRole("button", { name: "Stop scan" })).toBeNull();
   });
 
-  it("while a scan runs: the top bar says so, Start is disabled with the reason, and other runs still open", async () => {
+  it("while a scan runs: the sidebar says so, Start is disabled with the reason, and other runs still open", async () => {
     await open("#/", ["scanning"]);
     const pill = await screen.findByRole("link", { name: /Scanning NodeGoat/ });
     expect(pill.getAttribute("href")).toBe("#/r/ui-20261230T120000Z/scan");
-    expect(within(screen.getByRole("banner")).queryByRole("link", { name: "Scan a repo" })).toBeNull();
+    expect(within(screen.getByRole("navigation", { name: "Sections" })).queryByRole("link", { name: "Scan a repo" })).toBeNull();
     await check("~/code/NodeGoat");
     const start = (await screen.findByRole("button", { name: "Start scan" })) as HTMLButtonElement;
     expect(start.disabled).toBe(true);
     expect(screen.getByText(/A scan is already running/)).toBeTruthy();
     cleanup();
     await open(`#/r/${APISERVER}/findings`, ["scanning"]);
-    expect((await screen.findByLabelText("Findings by verdict")).textContent).toContain("5 confirmed");
+    expect((await screen.findByLabelText("Findings by verdict")).textContent).toContain("Confirmed 5");
   });
 
   it("offers the findings when a scan has finished, and shows an overlay failure as a warning", async () => {
@@ -386,5 +407,81 @@ describe("the frame", () => {
   it("says so when a run does not exist", async () => {
     await open("#/r/gone/findings");
     expect(await screen.findByText("This run could not be opened.")).toBeTruthy();
+  });
+});
+
+describe("the Ask box, on every screen", () => {
+  it("asks a typed question from the findings screen, in the Ask screen", async () => {
+    await open(`#/r/${NODEGOAT}/findings`);
+    const box = await screen.findByPlaceholderText("Ask about this repo");
+    fireEvent.change(box, { target: { value: "Where does request data reach eval?" } });
+    fireEvent.click(within(screen.getByRole("region", { name: "Ask" })).getByRole("button", { name: "Ask" }));
+    await waitFor(() => expect(window.location.hash).toBe(`#/r/${NODEGOAT}/ask`));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(await screen.findByText(/Request data reaches eval\(\) in one place/)).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Conversation" })).getAllByText("Where does request data reach eval?")).toHaveLength(1);
+    expect(useApp.getState().pending).toBeNull();
+  });
+
+  it("offers one-click questions, and on a finding asks about that finding", async () => {
+    await open(`#/r/${NODEGOAT}/findings/2`);
+    const dock = await screen.findByRole("region", { name: "Ask" });
+    expect(await within(dock).findByPlaceholderText("Ask about this finding")).toBeTruthy();
+    const pick = (await within(dock).findAllByRole("button")).find((b) => b.className === "suggestion")!;
+    fireEvent.click(pick);
+    await waitFor(() => expect(window.location.hash).toBe(`#/r/${NODEGOAT}/ask?finding=2`));
+  });
+
+  it("is there with no run open, and says what to do", async () => {
+    await open("#/settings");
+    const dock = await screen.findByRole("region", { name: "Ask" });
+    expect((within(dock).getByLabelText("Your question") as HTMLInputElement).disabled).toBe(true);
+    expect(within(dock).getByPlaceholderText("Open a run to ask about it")).toBeTruthy();
+  });
+});
+
+describe("review findings that were held", () => {
+  it("shows what a review could not compare", async () => {
+    await open("#/reviews/20261229T160000Z-0c0ffee");
+    expect(await screen.findByText("Not everything could be compared.")).toBeTruthy();
+    expect(screen.getByText("more than 500 sinks: new sinks are not reported")).toBeTruthy();
+  });
+
+  it("does not call a model local when the server did not say where it runs", () => {
+    expect(modelLabel({ loaded: true, name: "m" })).toBe("Model: m");
+    expect(modelLabel({ loaded: true, name: "m", remote: false })).toBe("Local: m");
+  });
+
+  it("shows unknown guards on a card as their own line, never as unguarded", () => {
+    render(
+      <ul>
+        <ZoomCard child={{ path: "app/routes", kind: "folder", summary: "", counts: { n_entry_points: 4, n_unguarded: 0, n_guard_unknown: 3, n_sinks: 1, n_flows: 1 } }} onOpen={() => undefined} />
+      </ul>,
+    );
+    const text = screen.getByRole("button").textContent!;
+    expect(text).toContain("3 with guards unknown");
+    expect(text).not.toContain("without a guard");
+  });
+
+  it("keeps the rest of the app working when a screen throws", () => {
+    const Bad = (): never => {
+      throw new Error("review.json is malformed");
+    };
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(
+      <ErrorBoundary>
+        <Bad />
+      </ErrorBoundary>,
+    );
+    quiet.mockRestore();
+    expect(screen.getByText("This screen could not be shown.")).toBeTruthy();
+    expect(screen.getByText("review.json is malformed")).toBeTruthy();
+  });
+
+  it("joins code windows that overlap, so no line is shown twice", () => {
+    const win = (start: number, n: number) => ({ file: "a.go", start, end: start + n - 1, focus: null, total_lines: 99, lines: Array.from({ length: n }, (_, i) => `L${start + i}`), language: "go", drift: null });
+    const segs = mergeWindows([{ file: "a.go", win: win(10, 5) }, { file: "b.go", win: win(1, 2) }, { file: "a.go", win: win(13, 4) }, { file: "a.go", win: win(40, 2) }]);
+    expect(segs.map((s) => [s.file, s.start, s.lines.length])).toEqual([["a.go", 10, 7], ["a.go", 40, 2], ["b.go", 1, 2]]);
+    expect(segs[0].lines).toEqual(["L10", "L11", "L12", "L13", "L14", "L15", "L16"]);
   });
 });

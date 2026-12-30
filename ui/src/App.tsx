@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AppShell } from "./components/AppShell";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Problem } from "./components/Problem";
 import { ApiError } from "./lib/api";
 import { build, parse, runOf, type Route } from "./lib/router";
@@ -33,7 +34,9 @@ function Screen({ route }: { route: Route }) {
       <>
         <Problem error={new ApiError(404, runError)} what="This run could not be opened." />
         <p style={{ marginTop: 16 }}>
-          <a href={build({ name: "home" })}>See all runs</a>
+          <a className="btn" href={build({ name: "home" })}>
+            See all runs
+          </a>
         </p>
       </>
     );
@@ -50,7 +53,7 @@ function Screen({ route }: { route: Route }) {
     case "graph":
       return <Graph run={route.run} detail={detail} path={route.path} flow={route.flow} />;
     case "scan":
-      return <Scan run={route.run} detail={detail} />;
+      return <Scan key={route.run} run={route.run} detail={detail} />;
     case "reviews":
       return <Reviews />;
     case "review":
@@ -109,7 +112,10 @@ export function App() {
 
   return (
     <AppShell route={route} run={run} lastRun={known} runs={runs} active={active} model={model}>
-      <Screen route={route} />
+      {/* keyed by screen: moving to another screen clears one that failed, without remounting on every address change */}
+      <ErrorBoundary key={`${route.name}:${id ?? ""}:${route.name === "review" ? route.id : ""}`}>
+        <Screen route={route} />
+      </ErrorBoundary>
     </AppShell>
   );
 }

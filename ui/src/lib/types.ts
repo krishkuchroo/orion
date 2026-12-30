@@ -398,4 +398,6 @@ export interface Review extends ReviewRow {
     fallback_reason: string | null;
   } | null;
   changes: Change[];
+  /** What could not be compared; written by `orion review`. */
+  warnings?: string[] | null;
 }

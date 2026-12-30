@@ -1,5 +1,5 @@
 import { ChangeRow, kindLabel, SEVERITY_ORDER } from "../components/ChangeRow";
-import { Chip } from "../components/Chip";
+import { Icon } from "../components/Icon";
 import { Problem } from "../components/Problem";
 import { api } from "../lib/api";
 import { count, duration, NOT_RECORDED, shortCommit, when } from "../lib/format";
@@ -7,14 +7,10 @@ import { build } from "../lib/router";
 import type { Change, RefInfo } from "../lib/types";
 import { useLoad } from "../lib/useLoad";
 
-function Ref({ info }: { info: RefInfo | null }) {
-  if (!info) return <span className="muted">{NOT_RECORDED}</span>;
+function refText(info: RefInfo | null | undefined): string {
+  if (!info) return NOT_RECORDED;
   const commit = shortCommit(info.commit);
-  return (
-    <>
-      <b className="wrap">{info.ref ?? NOT_RECORDED}</b> {commit && <Chip text={info.commit!}>{commit}</Chip>}
-    </>
-  );
+  return [info.ref, commit].filter(Boolean).join(" ") || NOT_RECORDED;
 }
 
 export function bySeverity(changes: Change[]): Change[] {
@@ -28,41 +24,44 @@ export function bySeverity(changes: Change[]): Change[] {
 export function ReviewDetail({ id }: { id: string }) {
   const loaded = useLoad(() => api.review(id), [id]);
   const r = loaded.data;
-  const changes = r ? bySeverity(r.changes ?? []) : [];
+  const changes = r ? bySeverity(Array.isArray(r.changes) ? r.changes : []) : [];
   const counts = Object.entries(r?.counts ?? {}).filter(([, n]) => n > 0);
+  const warnings = Array.isArray(r?.warnings) ? r.warnings : [];
+  const hadModel = Boolean(r?.model);
   const b = r?.build;
   return (
     <>
       <a className="back" href={build({ name: "reviews" })}>
-        &larr; All reviews
+        <Icon name="left" size={14} />
+        Reviews
       </a>
-      {loaded.loading && !r && <p className="loading">Loading the review</p>}
+      {loaded.loading && !r && (
+        <div className="skeleton" role="status" aria-label="Loading the review">
+          <i />
+          <i />
+        </div>
+      )}
       {loaded.error && <Problem error={loaded.error} what="This review could not be loaded." onRetry={loaded.reload} />}
       {r && (
         <>
-          <div className="page-head">
-            <div>
-              <h1 className="wrap">Review of {r.head?.ref ?? shortCommit(r.head?.commit) ?? id}</h1>
-              <p className="lede">What changed for security between two commits{r.repo ? ` of ${r.repo}` : ""}.</p>
-            </div>
+          <div className="page-head" style={{ marginBottom: 12 }}>
+            <h1 className="wrap">Review of {r.head?.ref ?? shortCommit(r.head?.commit) ?? id}</h1>
           </div>
-          <div className="card pad">
-            <dl className="kv">
-              <dt>Base</dt>
-              <dd>
-                <Ref info={r.base} />
-              </dd>
-              <dt>Head</dt>
-              <dd>
-                <Ref info={r.head} />
-              </dd>
-              <dt>Reviewed</dt>
-              <dd>{when(r.created) ?? NOT_RECORDED}</dd>
+          <p className="meta-line">
+            <span>
+              <b>{refText(r.base)}</b> to <b>{refText(r.head)}</b>
+            </span>
+            {r.repo && <span className="wrap">{r.repo}</span>}
+            <span>{when(r.created) ?? `time ${NOT_RECORDED}`}</span>
+          </p>
+          <details className="more" style={{ marginBottom: 16 }}>
+            <summary>How it was made</summary>
+            <dl className="kv" style={{ marginTop: 8 }}>
               <dt>Graph build</dt>
               <dd>
                 {b ? (
                   <>
-                    {b.mode === "per_file" ? "Changed files only" : b.mode === "full" ? "Whole repo" : b.mode} &middot; {count(b.files_parsed)} files parsed, {count(b.files_cached)} from cache &middot;{" "}
+                    {b.mode === "per_file" ? "Changed files only" : b.mode === "full" ? "Whole repo" : b.mode}, {count(b.files_parsed)} files parsed, {count(b.files_cached)} from cache,{" "}
                     {duration(b.seconds) ?? `time ${NOT_RECORDED}`}
                     {b.fallback_reason ? ` (${b.fallback_reason})` : ""}
                   </>
@@ -71,28 +70,42 @@ export function ReviewDetail({ id }: { id: string }) {
                 )}
               </dd>
               <dt>Explanations</dt>
-              <dd>{r.model ? `${r.model.remote ? "Remote" : "Local"}: ${r.model.name}` : "None: no model was configured"}</dd>
+              <dd>{r.model ? `${r.model.remote === true ? "Remote" : r.model.remote === false ? "Local" : "Model"}: ${r.model.name}` : "None: no model was configured"}</dd>
             </dl>
-          </div>
+          </details>
+          {warnings.length > 0 && (
+            <div className="notice warn" role="status" style={{ marginBottom: 16 }}>
+              <div>
+                <p>
+                  <b>Not everything could be compared.</b>
+                </p>
+                {warnings.map((w, i) => (
+                  <p key={i} className="wrap">
+                    {w}
+                  </p>
+                ))}
+              </div>
+            </div>
+          )}
           {changes.length === 0 ? (
-            <div className="card empty" style={{ marginTop: 16 }}>
+            <div className="card empty">
               <p>No security-relevant changes.</p>
             </div>
           ) : (
             <>
-              <div className="card counts" style={{ marginTop: 16 }} aria-label="Changes by kind">
-                <span className="count">
+              <p className="meta-line" aria-label="Changes by kind">
+                <span>
                   <b>{changes.length}</b> {changes.length === 1 ? "change" : "changes"}
                 </span>
                 {counts.map(([kind, n]) => (
-                  <span key={kind} className="count">
+                  <span key={kind}>
                     <b>{n}</b> {kindLabel(kind).toLowerCase()}
                   </span>
                 ))}
-              </div>
+              </p>
               <ol className="card rows" aria-label="Changes, most severe first">
-                {changes.map((c) => (
-                  <ChangeRow key={c.n} change={c} hadModel={r.model !== null} />
+                {changes.map((c, i) => (
+                  <ChangeRow key={c.n} change={c} hadModel={hadModel} open={i === 0} />
                 ))}
               </ol>
             </>

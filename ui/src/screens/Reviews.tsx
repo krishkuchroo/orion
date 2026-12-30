@@ -11,7 +11,7 @@ export const REVIEW_COMMAND = "orion review --base <ref> --head <ref>";
 export function countsLine(counts: Record<string, number> | null): string {
   const parts = Object.entries(counts ?? {}).filter(([, n]) => n > 0);
   if (!parts.length) return "No security-relevant changes";
-  return parts.map(([kind, n]) => `${n} ${kindLabel(kind).toLowerCase()}`).join(" · ");
+  return parts.map(([kind, n]) => `${n} ${kindLabel(kind).toLowerCase()}`).join(", ");
 }
 
 function refText(ref: ReviewRow["base"]): string {
@@ -25,19 +25,19 @@ export function Reviews() {
   return (
     <>
       <div className="page-head">
-        <div>
-          <h1>Reviews</h1>
-          <p className="lede">What changed for security between two commits.</p>
-        </div>
+        <h1>Reviews</h1>
       </div>
-      {list.loading && !list.data && <p className="loading">Loading reviews</p>}
+      {list.loading && !list.data && (
+        <div className="skeleton" role="status" aria-label="Loading reviews">
+          <i />
+          <i />
+        </div>
+      )}
       {list.error && <Problem error={list.error} what="The reviews could not be loaded." onRetry={list.reload} />}
       {list.data && rows.length === 0 && (
         <div className="card empty">
-          <p>No reviews yet.</p>
+          <p>No reviews yet. Make one from a terminal, in the repo you want reviewed:</p>
           <p>
-            Make one from a terminal, in the repo you want reviewed:
-            <br />
             <code>{REVIEW_COMMAND}</code>
           </p>
         </div>
@@ -49,7 +49,7 @@ export function Reviews() {
               <a className="row plain" href={build({ name: "review", id: r.id })}>
                 <span style={{ minWidth: 0 }}>
                   <span className="row-title wrap">
-                    {refText(r.base)} &rarr; {refText(r.head)}
+                    {refText(r.base)} to {refText(r.head)}
                   </span>
                   <span className="row-meta muted small">
                     <span>{r.repo ?? `repo ${NOT_RECORDED}`}</span>

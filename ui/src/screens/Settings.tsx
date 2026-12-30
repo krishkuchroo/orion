@@ -34,7 +34,8 @@ function HealthRow({ name, check, okText, badText, fix }: { name: string; check:
 
 function ModelCard({ model }: { model: ModelState }) {
   const named = Boolean(model.name);
-  const remote = named && Boolean(model.remote);
+  const remote = named && model.remote === true;
+  const local = named && model.remote === false;
   return (
     <dl className="kv" style={{ marginTop: 16 }}>
       <dt>Active model</dt>
@@ -47,10 +48,12 @@ function ModelCard({ model }: { model: ModelState }) {
           <>
             <span className="tag medium">Remote</span> Code from the repo is sent to <b className="wrap">{model.host ?? "a remote server (host not reported)"}</b>.
           </>
-        ) : (
+        ) : local ? (
           <>
             <span className="tag ok">Local</span> On this machine. Code from the repo is not sent anywhere.
           </>
+        ) : (
+          "Not reported"
         )}
       </dd>
       {!remote && (
@@ -75,10 +78,7 @@ export function Settings() {
   return (
     <>
       <div className="page-head">
-        <div>
-          <h1>Settings</h1>
-          <p className="lede">Which model answers questions, and what Orion needs to run.</p>
-        </div>
+        <h1>Settings</h1>
       </div>
       <section className="card pad" aria-labelledby="model-h">
         <h2 id="model-h">Model</h2>
@@ -86,10 +86,14 @@ export function Settings() {
         {model.error && <p className="muted" style={{ marginTop: 8 }}>The server did not report a model: {model.error.detail}</p>}
         {model.data && <ModelCard model={model.data} />}
       </section>
-      <section className="card pad" style={{ marginTop: 16 }} aria-labelledby="change-h">
-        <h2 id="change-h">Change the model</h2>
-        <p className="lede">
-          Orion reads the model from the environment, or from <code>~/.config/orion/orion.toml</code>, when it starts. Set these and restart <code>orion ui</code>.
+      <details className="card pad more" style={{ marginTop: 16 }}>
+        <summary>
+          <h2 id="change-h" style={{ display: "inline" }}>
+            Change the model
+          </h2>
+        </summary>
+        <p className="muted">
+          Set these in the environment, or in <code>~/.config/orion/orion.toml</code>, and restart <code>orion ui</code>.
         </p>
         <dl className="kv" style={{ marginTop: 16 }}>
           {VARS.map(([name, what]) => (
@@ -101,7 +105,7 @@ export function Settings() {
             </div>
           ))}
         </dl>
-      </section>
+      </details>
       <section className="card" style={{ marginTop: 16 }} aria-labelledby="needs-h">
         <h2 id="needs-h" style={{ padding: "24px 24px 8px" }}>
           What Orion needs

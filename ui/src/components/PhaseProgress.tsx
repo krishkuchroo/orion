@@ -18,7 +18,7 @@ export function PhaseProgress({ scan }: { scan: ScanState }) {
             </span>
             <span className="phase-state">
               {STATE[p.state]}
-              {took ? ` · ${took}` : ""}
+              {took ? `, ${took}` : ""}
             </span>
           </li>
         );

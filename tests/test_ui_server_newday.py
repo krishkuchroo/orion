@@ -214,3 +214,14 @@ def test_dot_ids_and_a_deeply_nested_review_are_refused_not_a_500(client, review
     (reviews_dir / "deep" / "review.json").write_text("[" * 100000 + "]" * 100000)
     assert client.get("/api/reviews/deep").status_code == 404
     assert "deep" not in [r["id"] for r in client.get("/api/reviews").json()["reviews"]]
+
+
+def test_reviews_written_inside_a_scanned_repo_are_listed_and_served(client, tmp_path):
+    # `orion review` writes to <repo>/.orion/reviews/<id>/ by default; the run above was made on tmp_path/gone.
+    rid = "20260105T000000Z-eeeeeee"
+    folder = tmp_path / "gone" / ".orion" / "reviews" / rid
+    folder.mkdir(parents=True)
+    (folder / "review.json").write_text(json.dumps(review(rid, "2026-01-05T00:00:00+00:00", warnings=["w"])))
+    ids = [r["id"] for r in client.get("/api/reviews").json()["reviews"]]
+    assert ids[0] == rid and len(ids) == 4
+    assert client.get(f"/api/reviews/{rid}").json()["warnings"] == ["w"]

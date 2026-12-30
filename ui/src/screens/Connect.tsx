@@ -7,15 +7,15 @@ import { useApp } from "../lib/store";
 import type { Inspect, RunRow } from "../lib/types";
 
 const ENGINES: { id: string; what: string }[] = [
-  { id: "claude", what: "Finds leads, then a separate verifier checks each one. Uses your Claude subscription." },
-  { id: "lm", what: "Runs on this machine with the local scan model. Nothing leaves the machine." },
+  { id: "claude", what: "A separate verifier checks every lead. Uses your Claude subscription." },
+  { id: "lm", what: "Runs on this machine. Nothing leaves it." },
 ];
 
 function countsLine(r: RunRow): string {
   if (r.status === "running") return "Scanning";
   if (!r.has_verdicts) return r.status === "complete" ? "No verdicts recorded" : `Did not finish (${r.status})`;
   const parts = VERDICT_ORDER.filter((d) => (r.counts[d] ?? 0) > 0).map((d) => `${r.counts[d]} ${VERDICT_LABEL[d].toLowerCase()}`);
-  return parts.length ? parts.join(" · ") : "No findings";
+  return parts.length ? parts.join(", ") : "No findings";
 }
 
 /** Home: connect a repo and start a scan, with the recent runs below. */
@@ -69,14 +69,11 @@ export function Connect() {
   return (
     <>
       <div className="page-head">
-        <div>
-          <h1>Scan a repo</h1>
-          <p className="lede">Point Orion at a folder on this machine or a git address.</p>
-        </div>
+        <h1>Scan a repo</h1>
       </div>
       <div className="card pad">
         <form className="field" onSubmit={check}>
-          <label htmlFor="repo">Folder path or git URL</label>
+          <label htmlFor="repo">Folder on this machine, or a git address</label>
           <div className="input-row">
             <input
               id="repo"
@@ -90,7 +87,7 @@ export function Connect() {
                 setInfo(null);
               }}
             />
-            <button type="submit" className="btn" disabled={!input.trim() || checking}>
+            <button type="submit" className={`btn${ready ? "" : " primary"}`} disabled={!input.trim() || checking}>
               {checking ? "Checking" : "Check"}
             </button>
           </div>
@@ -103,7 +100,7 @@ export function Connect() {
           {info?.kind === "path" && info.exists && (
             <p className="help" data-testid="detected">
               Detected: <b>{language ?? "no known language"}</b>
-              {info.markers?.length ? ` (${info.markers.map((m) => m.marker).join(", ")})` : ""} &middot; {count(info.file_count)}
+              {info.markers?.length ? ` (${info.markers.map((m) => m.marker).join(", ")})` : ""}, {count(info.file_count)}
               {info.file_count_capped ? " or more" : ""} source files
             </p>
           )}
@@ -159,7 +156,12 @@ export function Connect() {
       <section className="section">
         <h2>Runs</h2>
         {runsError && <Problem error={new ApiError(0, runsError)} what="The runs could not be listed." onRetry={() => void loadRuns()} />}
-        {runs === null && !runsError && <p className="loading">Loading runs</p>}
+        {runs === null && !runsError && (
+          <div className="skeleton" role="status" aria-label="Loading runs">
+            <i />
+            <i />
+          </div>
+        )}
         {runs && runs.length === 0 && <p className="muted">No runs yet. Scan a repo to make the first one.</p>}
         {runs && runs.length > 0 && (
           <ul className="card rows" aria-label="Runs">
@@ -173,7 +175,7 @@ export function Connect() {
                     <span className="row-meta muted small">
                       {[languageLabel(r.language) ?? "Language not recorded", engineLabel(r.engine), when(r.finished ?? r.started) ?? "Time not recorded", r.example ? "example" : null]
                         .filter(Boolean)
-                        .join(" · ")}
+                        .join(", ")}
                     </span>
                   </span>
                   <span className="muted" style={{ whiteSpace: "nowrap" }}>

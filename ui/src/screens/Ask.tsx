@@ -1,10 +1,12 @@
 import { useEffect, useReducer, useRef, useState, type FormEvent } from "react";
 import { AnswerStream } from "../components/AnswerStream";
 import { CodeWindow } from "../components/CodeWindow";
-import { Unavailable } from "../components/Problem";
+import { Icon } from "../components/Icon";
+import { Problem, Unavailable } from "../components/Problem";
 import { api, ApiError, sse } from "../lib/api";
 import { initialChat, reduce, type OpenAnswer } from "../lib/chat";
-import { build, go } from "../lib/router";
+import { go } from "../lib/router";
+import { useApp } from "../lib/store";
 import type { ChatTurn, RunDetail, StreamEvent } from "../lib/types";
 import { useLoad } from "../lib/useLoad";
 
@@ -36,8 +38,11 @@ export function Ask({ run, detail, finding }: { run: string; detail: RunDetail |
   const [chat, dispatch] = useReducer((s: typeof initialChat, a: Action) => (a.type === "reset" ? initialChat : reduce(s, a.ev)), initialChat);
   const [notices, setNotices] = useState<string[]>([]);
   const [code, setCode] = useState<{ file: string; line: number | null } | null>(null);
+  const [openError, setOpenError] = useState<ApiError | null>(null);
   const abort = useRef<AbortController | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
+  const current = useRef(run);
+  current.current = run;
 
   const pinned = useLoad(() => (finding === undefined ? Promise.resolve(null) : api.finding(run, finding)), [run, finding]);
   const suggestions = useLoad(() => api.suggestions(run, finding), [run, finding]);
@@ -51,6 +56,7 @@ export function Ask({ run, detail, finding }: { run: string; detail: RunDetail |
     setAsked(null);
     setNotices([]);
     setCode(null);
+    setOpenError(null);
     setSession(newSession());
     dispatch({ type: "reset" });
   }, [run]);
@@ -78,8 +84,10 @@ export function Ask({ run, detail, finding }: { run: string; detail: RunDetail |
     dispatch({ type: "event", ev: { event: "start", data: { session } } });
     const control = new AbortController();
     abort.current = control;
+    let finished = false; // the server said `done` or `error` itself
     try {
       const onEvent = (ev: StreamEvent) => {
+        if (ev.event === "done" || ev.event === "error") finished = true;
         // A notice (a remote model, trimmed history) stays above the conversation, shown once.
         const note = ev.event === "notice" && typeof ev.data?.text === "string" ? (ev.data.text as string) : null;
         if (note) setNotices((old) => (old.includes(note) ? old : [...old, note]));
@@ -90,28 +98,48 @@ export function Ask({ run, detail, finding }: { run: string; detail: RunDetail |
         body: { session, message, finding: finding ?? null },
         signal: control.signal,
       });
-      // The stream ended. If the server never said `done` (or we stopped it), close the answer here.
-      dispatch({ type: "event", ev: { event: "done", data: { stopped: control.signal.aborted } } });
+      if (finished) return;
+      // The stream closed without the server ending the answer: we stopped it, or the connection dropped.
+      if (control.signal.aborted) dispatch({ type: "event", ev: { event: "done", data: { stopped: true } } });
+      else dispatch({ type: "event", ev: { event: "error", data: { text: "The connection closed before the answer finished." } } });
     } catch (e) {
+      if (control.signal.aborted) {
+        dispatch({ type: "event", ev: { event: "done", data: { stopped: true } } });
+        return;
+      }
       const detailText = e instanceof ApiError ? e.detail : String(e);
       dispatch({ type: "event", ev: { event: "error", data: { text: detailText } } });
     }
   }
 
+  // A question typed into the Ask box on another screen is asked here, once.
+  const pending = useApp((s) => s.pending);
+  useEffect(() => {
+    if (!pending || pending.run !== run) return;
+    const timer = setTimeout(() => {
+      useApp.setState({ pending: null });
+      void ask(pending.text);
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending, run]);
+
+  // Asking again keeps the answer that failed where it is and adds the new one below it.
   function retry(index: number) {
-    const q = turns[index].question;
-    setTurns((old) => old.filter((_, i) => i !== index));
-    void ask(q);
+    if (streaming || blocked) return;
+    void ask(turns[index].question);
   }
 
   async function openSession(id: string) {
+    setOpenError(null);
     try {
       const h = await api.session(run, id);
+      if (current.current !== run) return; // the run changed while this was loading
       setSession(id);
       setTurns(fromHistory(h.turns));
       setNotices([]);
-    } catch {
-      /* the list stays; nothing else to do */
+    } catch (e) {
+      if (current.current === run) setOpenError(e instanceof ApiError ? e : new ApiError(0, String(e)));
     }
   }
 
@@ -120,144 +148,148 @@ export function Ask({ run, detail, finding }: { run: string; detail: RunDetail |
     void ask(question);
   }
 
+  function startOver() {
+    abort.current?.abort();
+    setTurns([]);
+    setAsked(null);
+    setNotices([]);
+    setOpenError(null);
+    setSession(newSession());
+    dispatch({ type: "reset" });
+    box.current?.focus();
+  }
+
   const blankAnswer: OpenAnswer = { text: "", steps: [], citations: null, final: false, error: null, stopped: false };
   const shown: Turn[] = asked === null ? turns : [...turns, { question: asked, answer: chat.answer ?? blankAnswer }];
   const earlier = (sessions.data?.sessions ?? []).filter((s) => s.id !== session);
   const empty = turns.length === 0 && asked === null;
+  const picks = suggestions.data?.suggestions ?? [];
+  const title = pinned.data?.title;
 
   return (
-    <>
-      <div className="page-head">
-        <div>
-          <h1>Ask</h1>
-          <p className="lede">Ask about this repo in plain words. Answers come from the graph and the code, and name the places they rely on.</p>
-        </div>
+    <div className="ask">
+      <div className="page-head" style={{ marginBottom: 0 }}>
+        <h1>Ask</h1>
         {!empty && (
-          <button
-            className="btn"
-            onClick={() => {
-              abort.current?.abort();
-              setTurns([]);
-              setAsked(null);
-              setNotices([]);
-              setSession(newSession());
-              dispatch({ type: "reset" });
-            }}
-          >
+          <button className="btn" onClick={startOver}>
+            <Icon name="plus" />
             New conversation
           </button>
         )}
       </div>
-      <div className="ask">
-        {blocked && <Unavailable what="Questions cannot be answered right now." reason={blocked} />}
-        {notices.map((n) => (
-          <div key={n} className="notice warn" role="status">
-            <span>{n}</span>
-          </div>
-        ))}
-        {shown.map((t, i) => {
-          const live = asked !== null && i === turns.length;
-          return (
-            <div className="turn" key={i}>
-              <p className="turn-q">{t.question}</p>
-              {live && chat.loadingModel && (
-                <p className="muted" role="status" style={{ marginTop: 8 }}>
-                  Loading the model
-                </p>
-              )}
-              <AnswerStream
-                answer={t.answer}
-                streaming={live && streaming}
-                onOpen={(file, line) => setCode({ file, line })}
-                onRetry={!live && (t.answer.error || t.answer.stopped) ? () => retry(i) : undefined}
-              />
-            </div>
-          );
-        })}
-        {code && (
-          <div>
-            <p style={{ marginBottom: 8 }}>
-              <button className="btn quiet small" onClick={() => setCode(null)}>
-                Close the code
-              </button>
-            </p>
-            <CodeWindow run={run} file={code.file} line={code.line} />
-          </div>
-        )}
-        <div>
-          {finding !== undefined && (
-            <p className="notice" style={{ marginBottom: 12 }}>
-              <span className="wrap">
-                About finding {finding}
-                {pinned.data ? `: ${pinned.data.title.length > 120 ? pinned.data.title.slice(0, 120) + "…" : pinned.data.title}` : ""}
-              </span>
-              <button className="btn quiet small" onClick={() => go({ name: "ask", run })}>
-                Ask about the whole repo
-              </button>
-            </p>
-          )}
-          <form className="card ask-box" onSubmit={submit}>
-            <label className="visually-hidden" htmlFor="question">
-              Your question
-            </label>
-            <textarea
-              id="question"
-              ref={box}
-              value={question}
-              disabled={Boolean(blocked)}
-              placeholder={finding !== undefined ? `Ask about finding ${finding}` : `Ask about ${detail?.name ?? "this repo"}`}
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void ask(question);
-                }
-              }}
-            />
-            <div className="ask-actions">
-              <span className="muted small">Enter to ask, Shift+Enter for a new line.</span>
-              {streaming ? (
-                <button type="button" className="btn" onClick={() => abort.current?.abort()}>
-                  Stop
-                </button>
-              ) : (
-                <button type="submit" className="btn primary" disabled={Boolean(blocked) || !question.trim()}>
-                  Ask
-                </button>
-              )}
-            </div>
-          </form>
-          {empty && !blocked && (suggestions.data?.suggestions.length ?? 0) > 0 && (
-            <ul className="suggestions" style={{ marginTop: 16 }} aria-label="Suggested questions">
-              {suggestions.data!.suggestions.map((s) => (
-                <li key={s}>
-                  <button type="button" className="suggestion" onClick={() => void ask(s)}>
-                    {s}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+      {blocked && <Unavailable what="Questions cannot be answered right now." reason={blocked} />}
+      {openError && <Problem error={openError} what="That conversation could not be opened." />}
+      {notices.map((n) => (
+        <div key={n} className="notice warn" role="status">
+          <span>{n}</span>
         </div>
-        {empty && earlier.length > 0 && (
-          <section>
-            <h2 style={{ marginBottom: 12 }}>Earlier conversations</h2>
-            <ul className="card rows">
-              {earlier.map((s) => (
-                <li key={s.id}>
-                  <button type="button" className="flow-pick" onClick={() => void openSession(s.id)}>
-                    <span className="ends clip">{s.first ?? "(no question recorded)"}</span>
-                    <span className="muted small">{s.turns} messages</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
+      ))}
+      {empty && !blocked && <p className="muted">Ask about {detail?.name ?? "this repo"} in plain words. Answers name the places they rely on.</p>}
+      {shown.length > 0 && (
+        <ol className="stack" aria-label="Conversation">
+          {shown.map((t, i) => {
+            const live = asked !== null && i === turns.length;
+            return (
+              <li className="turn" key={i}>
+                <p className="turn-q">{t.question}</p>
+                {live && chat.loadingModel && (
+                  <p className="muted" role="status">
+                    Loading the model
+                  </p>
+                )}
+                <AnswerStream
+                  answer={t.answer}
+                  streaming={live && streaming}
+                  onOpen={(file, line) => setCode({ file, line })}
+                  onRetry={!live && !streaming && !blocked && (t.answer.error || t.answer.stopped) ? () => retry(i) : undefined}
+                />
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {code && (
+        <div>
+          <p style={{ marginBottom: 8 }}>
+            <button className="btn quiet small" onClick={() => setCode(null)}>
+              Close the code
+            </button>
+          </p>
+          <CodeWindow run={run} file={code.file} line={code.line} />
+        </div>
+      )}
+      {empty && earlier.length > 0 && (
+        <details className="more">
+          <summary>Earlier conversations</summary>
+          <ul className="card rows" style={{ marginTop: 8 }}>
+            {earlier.map((s) => (
+              <li key={s.id}>
+                <button type="button" className="flow-pick" style={{ gridTemplateColumns: "minmax(0, 1fr) auto" }} onClick={() => void openSession(s.id)}>
+                  <span className="clip">{s.first ?? "(no question recorded)"}</span>
+                  <span className="muted small">{s.turns} messages</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <div className="ask-bottom">
+        {finding !== undefined && (
+          <p className="notice" style={{ marginBottom: 10, alignItems: "center" }}>
+            <span className="clip" title={title}>
+              About finding {finding}
+              {title ? `: ${title}` : ""}
+            </span>
+            <button className="btn quiet small" onClick={() => go({ name: "ask", run })}>
+              Ask about the whole repo
+            </button>
+          </p>
         )}
-        <p className="muted small">
-          <a href={build({ name: "settings" })}>Which model answers?</a>
-        </p>
+        <form className="card ask-box" onSubmit={submit}>
+          <label className="visually-hidden" htmlFor="question">
+            Your question
+          </label>
+          <textarea
+            id="question"
+            ref={box}
+            value={question}
+            rows={1}
+            disabled={Boolean(blocked)}
+            placeholder={finding !== undefined ? `Ask about finding ${finding}` : `Ask about ${detail?.name ?? "this repo"}`}
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void ask(question);
+              }
+            }}
+          />
+          <div className="ask-actions">
+            <span className="muted small">Enter to ask</span>
+            {streaming ? (
+              <button type="button" className="btn" onClick={() => abort.current?.abort()}>
+                Stop
+              </button>
+            ) : (
+              <button type="submit" className="btn primary" disabled={Boolean(blocked) || !question.trim()}>
+                <Icon name="send" />
+                Ask
+              </button>
+            )}
+          </div>
+        </form>
+        {empty && !blocked && picks.length > 0 && (
+          <ul className="suggestions" style={{ marginTop: 12 }} aria-label="Suggested questions">
+            {picks.map((s) => (
+              <li key={s} style={{ minWidth: 0 }}>
+                <button type="button" className="suggestion" onClick={() => void ask(s)}>
+                  {s}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
-    </>
+    </div>
   );
 }

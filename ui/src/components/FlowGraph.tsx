@@ -34,7 +34,7 @@ export function FlowGraph({ steps }: { steps: FlowStep[] }) {
           data: {
             id: `n${s.i}`,
             role: s.role,
-            label: [roleLabel(s.role).toUpperCase(), cut(location(s) ?? "location not recorded", 44), cut((s.code ?? "").replace(/\s+/g, " "), 38)].join("\n"),
+            label: [roleLabel(s.role), cut(location(s) ?? "location not recorded", 44), cut((s.code ?? "").replace(/\s+/g, " "), 38)].join("\n"),
           },
         }));
         const edges = steps.slice(1).map((s, k) => ({ data: { id: `e${k}`, source: `n${steps[k].i}`, target: `n${s.i}` } }));
@@ -97,7 +97,7 @@ export function FlowGraph({ steps }: { steps: FlowStep[] }) {
   return (
     <div>
       <div className="toolbar">
-        <span className="muted small">Drag to move. The same path is listed in words below.</span>
+        <span className="muted small">Drag to move</span>
         <div className="group">
           <button type="button" className="btn small" onClick={() => zoom(1.25)}>
             Zoom in

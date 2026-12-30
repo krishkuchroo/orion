@@ -6,7 +6,7 @@ import { Problem } from "../components/Problem";
 import { ZoomCard } from "../components/ZoomCard";
 import { api } from "../lib/api";
 import { count, entryPointsLine, location, routesLine } from "../lib/format";
-import { build, go } from "../lib/router";
+import { go } from "../lib/router";
 import type { FlowDetail, FlowRow, RunDetail } from "../lib/types";
 import { useLoad } from "../lib/useLoad";
 
@@ -21,7 +21,7 @@ function guardLine(flow: FlowDetail): string {
   const guarded = flow.guarded === "true" ? "Guarded" : flow.guarded === "false" ? "No guard on the way in" : "Guards unknown";
   const by = flow.guards.length ? ` by ${flow.guards.join(", ")}` : "";
   const clean = flow.sanitized === true ? "passes a sanitizer" : flow.sanitized === false ? "no sanitizer on the path" : "sanitizer not recorded";
-  return `${guarded}${flow.guarded === "true" ? by : ""} · ${clean}`;
+  return `${guarded}${flow.guarded === "true" ? by : ""}, ${clean}`;
 }
 
 function entryLine(flow: FlowDetail): string | null {
@@ -47,16 +47,22 @@ function FlowPanel({ run, flowId }: { run: string; flowId: string }) {
       )}
       {f && (
         <>
-          <p style={{ padding: "12px 24px" }} className="wrap">
+          {f.warning && (
+            <div className="notice warn" role="status" style={{ margin: "0 16px 8px" }}>
+              <span className="wrap">{f.warning}</span>
+            </div>
+          )}
+          <p style={{ padding: "0 20px 12px" }} className="wrap muted">
             {entryLine(f) && <>{entryLine(f)}. </>}
             {guardLine(f)}
           </p>
           <Suspense fallback={<p className="loading" style={{ padding: "16px 24px" }}>Loading the drawing</p>}>
             <FlowGraph steps={f.steps} />
           </Suspense>
-          <div style={{ padding: 16 }}>
+          <details className="more" style={{ padding: "4px 20px 12px" }}>
+            <summary>The same path in words</summary>
             <PathSteps steps={f.steps} />
-          </div>
+          </details>
         </>
       )}
     </div>
@@ -95,10 +101,7 @@ export function Graph({ run, detail, path = "", flow }: { run: string; detail: R
   return (
     <>
       <div className="page-head">
-        <div>
-          <h1>Graph</h1>
-          <p className="lede">Start at the repo and step into a folder or a file. Pick a flow to see its path.</p>
-        </div>
+        <h1>Graph</h1>
       </div>
       <Breadcrumb root={detail?.name ?? "repo"} path={o?.path ?? path} onGo={open} />
       {overview.loading && !o && <p className="loading">Loading this level</p>}
@@ -134,10 +137,10 @@ export function Graph({ run, detail, path = "", flow }: { run: string; detail: R
               ))}
             </ul>
           )}
-          {o.truncated && <p className="help">Only the first 30 are shown. Step into a folder to see the rest.</p>}
+          {o.truncated && <p className="help">Only the first {o.children.length} are shown. Step into a folder to see the rest.</p>}
 
           <section className="section">
-            <h2>Flows {o.path ? "here" : "in this repo"}</h2>
+            <h2>Flows</h2>
             {flows.loading && !flows.data && <p className="loading">Loading flows</p>}
             {flows.error && <Problem error={flows.error} what="The flows could not be listed." onRetry={flows.reload} />}
             {flows.data && here.length === 0 && (
@@ -164,9 +167,6 @@ export function Graph({ run, detail, path = "", flow }: { run: string; detail: R
               </div>
             )}
           </section>
-          <p className="help">
-            <a href={build({ name: "ask", run })}>Ask a question about this repo</a>
-          </p>
         </>
       )}
     </>

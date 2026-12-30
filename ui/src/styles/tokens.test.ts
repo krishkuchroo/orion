@@ -1,4 +1,4 @@
-// Text contrast, computed from tokens.css itself: at least 4.5 to 1 in both themes (WCAG AA).
+// Text contrast, computed from tokens.css itself: at least 4.5 to 1 (WCAG AA). The app has one dark theme.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,9 +14,7 @@ function block(after: string): Record<string, string> {
   return out;
 }
 
-const light = block(":root {");
-const darkByAttr = block(':root[data-theme="dark"]');
-const darkByMedia = block(':root:not([data-theme="light"])');
+const tokens = block(":root {");
 
 function luminance(hex: string): number {
   const n = parseInt(hex.slice(1), 16);
@@ -34,28 +32,22 @@ function contrast(a: string, b: string): number {
 
 // [text, background]: every pairing the stylesheet uses for text.
 const PAIRS: [string, string][] = [
-  ["--ink", "--bg"], ["--ink", "--surface"], ["--ink", "--sunken"], ["--ink", "--mark"],
-  ["--ink-2", "--surface"], ["--ink-2", "--sunken"], ["--ink-2", "--bg"],
-  ["--muted", "--surface"], ["--muted", "--bg"], ["--muted", "--sunken"],
+  ["--ink", "--bg"], ["--ink", "--surface"], ["--ink", "--sunken"], ["--ink", "--raise"], ["--ink", "--mark"],
+  ["--ink-2", "--surface"], ["--ink-2", "--sunken"], ["--ink-2", "--bg"], ["--ink-2", "--raise"],
+  ["--muted", "--surface"], ["--muted", "--bg"], ["--muted", "--sunken"], ["--muted", "--raise"],
   ["--accent", "--surface"], ["--accent", "--bg"], ["--accent", "--accent-soft"], ["--accent-ink", "--accent"],
-  ["--confirm", "--confirm-soft"], ["--confirm", "--surface"],
-  ["--unclear", "--unclear-soft"], ["--unclear", "--surface"],
+  ["--confirm", "--confirm-soft"], ["--confirm", "--surface"], ["--confirm", "--sunken"],
+  ["--unclear", "--unclear-soft"], ["--unclear", "--surface"], ["--unclear", "--sunken"],
   ["--reject", "--reject-soft"],
   ["--failed", "--failed-soft"], ["--failed", "--surface"],
   ["--ok", "--ok-soft"], ["--ok", "--surface"],
+  ["--source", "--source-soft"], ["--source", "--sunken"],
+  ["--step", "--step-soft"], ["--step", "--sunken"],
 ];
 
 describe("colour tokens", () => {
-  it.each(PAIRS)("light: %s on %s is at least 4.5 to 1", (fg, bg) => {
-    expect(contrast(light[fg], light[bg])).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it.each(PAIRS)("dark: %s on %s is at least 4.5 to 1", (fg, bg) => {
-    expect(contrast(darkByAttr[fg], darkByAttr[bg])).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("uses the same dark colours for the system setting and for a forced theme", () => {
-    expect(darkByMedia).toEqual(darkByAttr);
+  it.each(PAIRS)("%s on %s is at least 4.5 to 1", (fg, bg) => {
+    expect(contrast(tokens[fg], tokens[bg])).toBeGreaterThanOrEqual(4.5);
   });
 
   it("never sets text below 15px", () => {
