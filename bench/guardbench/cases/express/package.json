@@ -1,0 +1,1 @@
+{ "name": "guardbench-express", "private": true, "dependencies": { "express": "4", "passport": "0.6" } }

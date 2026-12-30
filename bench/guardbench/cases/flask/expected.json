@@ -1,0 +1,19 @@
+{
+  "status": "draft",
+  "pack": "flask",
+  "registrations": [
+    {"file": "app.py", "line": 24, "http_method": null, "route": "/", "expect": "false", "note": "no other decorator"},
+    {"file": "app.py", "line": 29, "http_method": null, "route": "/account/<name>", "expect": "true", "note": "guard below the route"},
+    {"file": "app.py", "line": 36, "http_method": null, "route": "/above/<name>", "expect": "false", "note": "guard above the route: Flask registers what is below"},
+    {"file": "app.py", "line": 41, "http_method": "GET", "route": "/admin/<name>", "expect": "true", "note": "guard with an argument"},
+    {"file": "app.py", "line": 47, "http_method": "POST", "route": "/items/<name>", "expect": "false", "note": "verb decorator alone"},
+    {"file": "app.py", "line": 52, "http_method": null, "route": "/login", "expect": "false", "note": "stacked routes on a blueprint called auth"},
+    {"file": "app.py", "line": 53, "http_method": null, "route": "/signin", "expect": "false", "note": "stacked routes on a blueprint called auth"},
+    {"file": "app.py", "line": 58, "http_method": null, "route": "/register", "expect": "false", "note": "stacked routes on a blueprint called auth_bp"},
+    {"file": "app.py", "line": 59, "http_method": null, "route": "/signup", "expect": "false", "note": "stacked routes on a blueprint called auth_bp"},
+    {"file": "app.py", "line": 64, "http_method": null, "route": "/jwt/<name>", "expect": "true", "note": "called guard without arguments"},
+    {"file": "app.py", "line": 70, "http_method": null, "route": "/maybe/<name>", "expect": "false", "note": "optional=True lets everyone in"},
+    {"file": "app.py", "line": 76, "http_method": null, "route": "/basic/<name>", "expect": "true", "note": "guard on an object"},
+    {"file": "app.py", "line": 82, "http_method": null, "route": "/custom/<name>", "expect": "unknown", "note": "a project's own decorator"}
+  ]
+}

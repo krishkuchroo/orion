@@ -1,0 +1,18 @@
+{
+  "status": "draft",
+  "pack": "django",
+  "registrations": [
+    {"file": "urls.py", "line": 9, "http_method": null, "route": "", "expect": "false", "note": "plain view; its URL name is index"},
+    {"file": "urls.py", "line": 10, "http_method": null, "route": "profile/", "expect": "true", "note": "guard on the view"},
+    {"file": "urls.py", "line": 11, "http_method": null, "route": "orders/<int:pk>/edit/", "expect": "true", "note": "guard with an argument on the view"},
+    {"file": "urls.py", "line": 12, "http_method": null, "route": "webhook/", "expect": "false", "note": "harmless decorator on the view"},
+    {"file": "urls.py", "line": 13, "http_method": null, "route": "transfer/", "expect": "unknown", "note": "a project's own decorator"},
+    {"file": "urls.py", "line": 14, "http_method": null, "route": "report/", "expect": "true", "note": "guard around the view, with a keyword argument"},
+    {"file": "urls.py", "line": 15, "http_method": null, "route": "staff-report/", "expect": "true", "note": "guard made by a call"},
+    {"file": "urls.py", "line": 16, "http_method": null, "route": "cached/", "expect": "false", "note": "harmless wrapper"},
+    {"file": "urls.py", "line": 17, "http_method": null, "route": "staff/", "expect": "unknown", "note": "a project's own wrapper"},
+    {"file": "urls.py", "line": 18, "http_method": null, "route": "late/", "expect": "true", "note": "guarded by a later assignment"},
+    {"file": "urls.py", "line": 19, "http_method": null, "route": "orders/", "expect": "unknown", "note": "a class may guard itself"},
+    {"file": "urls.py", "line": 20, "http_method": null, "route": "my-orders/", "expect": "true", "note": "guard around a class view"}
+  ]
+}
