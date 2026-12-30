@@ -7,6 +7,7 @@ separate, add-only stage: it never changes the batch, and it never talks to a da
   level 0  parameters, method end lines, the provenance of each FLOWS_TO edge
   level 1  call roles (source / sink / sanitizer), entry-point routes, and guards
   flows    what each CandidateFlow starts at, ends at and passes through
+  zoom     Repo and Folder nodes, and counts that roll up from functions to the repo
 
 Guards are evidence, not a verdict. `EntryPoint.guarded` is "true" when a route registration that
 names the handler also names a guard, "false" when it names none that we know, and "unknown" when no
@@ -15,7 +16,10 @@ route registration could be tied to the entry point. What is missing is never re
 from __future__ import annotations
 
 import json
+import os
+import posixpath
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
@@ -77,12 +81,6 @@ def _call_props(calls: dict[str, dict], batch: Batch, vocab: RoleVocab) -> list[
 
 
 # ─────────────────────────────── level 0 ───────────────────────────────
-def _method_props(methods: dict[str, dict], envelope: dict) -> list[dict]:
-    ends = {n["props"].get("FULL_NAME"): n["props"].get("LINE_NUMBER_END")
-            for n in envelope["nodes"] if n["label"] == "METHOD"}
-    return [{"full_name": full, "line_end": ends.get(full)} for full in sorted(methods)]
-
-
 def _emit_params(out: Batch, methods: dict[str, dict], envelope: dict) -> None:
     pairs = {(n["props"].get("method_full_name"), param_uid(out.scan_id, n["props"]))
              for n in envelope["nodes"]
@@ -546,6 +544,126 @@ def _entry_of(batch: Batch, entry_uid: dict[str, str], entry_props: list[dict]) 
     return out
 
 
+# ─────────────────────────────── zoom levels ───────────────────────────────
+SUMMARY_TEMPLATE = ("{n_functions} functions, {n_entry_points} entry points ({n_unguarded} unguarded, "
+                    "{n_guard_unknown} unknown), {n_sinks} sinks, {n_flows} flows")
+_COUNTS = ("n_functions", "n_entry_points", "n_unguarded", "n_guard_unknown", "n_sources", "n_sinks", "n_flows")
+
+
+@dataclass
+class _Tally:
+    counts: Counter = field(default_factory=Counter)
+    sinks: Counter = field(default_factory=Counter)     # category -> name-matched sink calls
+
+    def add(self, other: _Tally) -> None:
+        self.counts.update(other.counts)
+        self.sinks.update(other.sinks)
+
+    def props(self) -> dict:
+        counts = {k: self.counts[k] for k in _COUNTS}
+        return {**counts, "sink_counts": json.dumps(self.sinks, sort_keys=True),
+                "summary": SUMMARY_TEMPLATE.format(**counts)}
+
+
+def _relative(path: str, roots: tuple[str, ...]) -> str:
+    """A CpgFile path relative to the repo, "/"-separated, with no leading slash. Joern already gives
+    repo-relative paths for JS and Python; an absolute one under the repo loses the repo's prefix."""
+    for root in roots:
+        if path.startswith(root + "/"):
+            path = path[len(root) + 1:]
+            break
+    return posixpath.normpath(path.lstrip("/") or ".")
+
+
+def _tally(batch: Batch, calls: dict[str, dict], methods: dict[str, dict], call_props: list[dict],
+           entry_uid: dict[str, str], entry_props: list[dict],
+           flows: list[dict]) -> tuple[dict[str, _Tally], dict[str, _Tally]]:
+    """(by function full name, by file path). A call counts at its function and at its own file, so one
+    outside every function still counts at the file; a flow counts where its sink is."""
+    holders: dict[str, set[str]] = {}
+    for rtype, _, fk, _, tk, _ in batch.edges:
+        if rtype == "CONTAINS_CALL":
+            holders.setdefault(tk["uid"], set()).add(fk["full_name"])
+    by_method: dict[str, _Tally] = {}
+    by_file: dict[str, _Tally] = {}
+
+    def at_method(full: str, one: _Tally) -> None:
+        by_method.setdefault(full, _Tally()).add(one)
+
+    def at_call(uid: str, one: _Tally) -> None:
+        for full in holders.get(uid, ()):
+            at_method(full, one)
+        by_file.setdefault(calls[uid].get("file_path"), _Tally()).add(one)
+
+    guarded = {row["uid"]: row["guarded"] for row in entry_props}
+    for full, m in methods.items():
+        if m.get("is_external"):
+            continue
+        one = _Tally(Counter(n_functions=1))
+        if full in entry_uid:
+            state = guarded[entry_uid[full]]
+            one.counts.update(n_entry_points=1, n_unguarded=int(state == "false"),
+                              n_guard_unknown=int(state == "unknown"))
+        at_method(full, one)
+        by_file.setdefault(m.get("file_path"), _Tally()).add(one)
+    for row in call_props:
+        named = row["sink_match"] == "name"
+        if named or row["is_source"]:
+            at_call(row["uid"], _Tally(Counter(n_sources=int(row["is_source"]), n_sinks=int(named)),
+                                       Counter({row["sink_category"]: 1} if named else {})))
+    for f in flows:
+        if f["sink_uid"] in calls:
+            at_call(f["sink_uid"], _Tally(Counter(n_flows=1)))
+    return by_method, by_file
+
+
+def _emit_zoom(out: Batch, batch: Batch, by_file: dict[str, _Tally], repo_path: str) -> list[dict]:
+    """Emit the Repo, its Folders and the CONTAINS tree; return the CpgFile rows. A file at the repo root
+    hangs off a Folder with path "", which holds only those files, so a folder's counts are always the sum
+    of its children and the repo's the sum of its folders."""
+    root = os.path.abspath(repo_path)
+    roots = (root, os.path.realpath(root))      # the build resolves symlinks before it runs Joern
+    repo, folders, rows = _Tally(), {}, []
+    parent_of: dict[str, str | None] = {}       # folder path -> parent folder path, None for the Repo
+    files = {p["uid"]: p["file_path"] for label, p in batch.nodes if label == "CpgFile"}
+    file_folder: dict[str, str] = {}
+    for uid in sorted(files):
+        tally = by_file.get(files[uid], _Tally())
+        rows.append({"uid": uid, **tally.props()})
+        repo.add(tally)
+        folder: str | None = posixpath.dirname(_relative(files[uid], roots))
+        file_folder[uid] = folder
+        while folder is not None:
+            folders.setdefault(folder, _Tally()).add(tally)
+            parent_of[folder] = posixpath.dirname(folder) or None
+            folder = parent_of[folder]
+
+    def folder_uid(path: str) -> str:
+        return synthesize_uid(out.scan_id, "FOLDER", path, 0, 0, path)
+
+    repo_uid = synthesize_uid(out.scan_id, "REPO", "", 0, 0, "")
+    out.emit_node("Repo", {"uid": repo_uid, "name": os.path.basename(root), **repo.props()})
+    for path in sorted(folders):
+        out.emit_node("Folder", {"uid": folder_uid(path), "path": path, **folders[path].props()})
+    for path in sorted(folders):
+        parent = parent_of[path]
+        above = ("Repo", {"uid": repo_uid}) if parent is None else ("Folder", {"uid": folder_uid(parent)})
+        out.emit_edge("CONTAINS", *above, "Folder", {"uid": folder_uid(path)})
+    for uid in sorted(files):
+        out.emit_edge("CONTAINS", "Folder", {"uid": folder_uid(file_folder[uid])}, "CpgFile", {"uid": uid})
+    return rows
+
+
+def _method_props(methods: dict[str, dict], envelope: dict, by_method: dict[str, _Tally]) -> list[dict]:
+    """End lines, and counts for the repo's own functions. A library function gets no counts: it is not
+    part of the repo's totals."""
+    ends = {n["props"].get("FULL_NAME"): n["props"].get("LINE_NUMBER_END")
+            for n in envelope["nodes"] if n["label"] == "METHOD"}
+    return [{"full_name": full, "line_end": ends.get(full),
+             **({} if methods[full].get("is_external") else by_method[full].props())}
+            for full in sorted(methods)]
+
+
 # ─────────────────────────────── the plan ───────────────────────────────
 def build_plan(batch: Batch, envelope: dict, profile: Profile, repo_path: str) -> OverlayPlan:
     """The overlay for one scan. Pure over its inputs apart from reading the repo's framework markers;
@@ -568,14 +686,18 @@ def build_plan(batch: Batch, envelope: dict, profile: Profile, repo_path: str) -
         vocab.packs, envelope.get("method_annotations", {}))
     entry_props = _emit_guards(out, entry_uid, matches)
     call_props = _call_props(calls, batch, vocab)
-    flow_props, flow_edges = flow_level(_batch_flows(batch), {r["uid"]: r for r in call_props},
+    flows = _batch_flows(batch)
+    flow_props, flow_edges = flow_level(flows, {r["uid"]: r for r in call_props},
                                         _entry_of(batch, entry_uid, entry_props))
     for edge in flow_edges:
         out.emit_edge(*edge)
+    by_method, by_file = _tally(batch, calls, methods, call_props, entry_uid, entry_props, flows)
+    file_props = _emit_zoom(out, batch, by_file, repo_path)
     return OverlayPlan(
         scan_id=batch.scan_id,
-        method_props=_method_props(methods, envelope),
+        method_props=_method_props(methods, envelope, by_method),
         call_props=call_props,
+        file_props=file_props,
         entry_props=entry_props,
         flow_props=flow_props,
         flows_to_props=_flows_to_props(uid_of, envelope),

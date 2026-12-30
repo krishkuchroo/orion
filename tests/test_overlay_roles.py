@@ -201,7 +201,7 @@ def test_dotted_sanitizer_hints_need_their_qualifier(tmp_path, name, code, want)
 
 def test_method_props_carry_the_end_line():
     plan = overlay.build_plan(BATCH, ENVELOPE, profiles.GENERIC, "/nonexistent")
-    assert plan.method_props == [
+    assert [{k: r[k] for k in ("full_name", "line_end")} for r in plan.method_props] == [
         {"full_name": "a.js::isAuth", "line_end": 4}, {"full_name": "a.js::open", "line_end": None},
         {"full_name": "a.js::show", "line_end": 9}]
     assert plan.scan_id == SID and plan.file_props == [] and plan.flow_props == []
@@ -249,8 +249,8 @@ def test_callback_site_guard(express_repo):
     assert open_ == {"uid": open_["uid"], "http_method": "POST", "route": "/open", "guarded": "false"}
     assert _entry(plan, "a.js::isAuth")["guarded"] == "unknown"
     uid = schema.synthesize_uid(SID, "GUARD", "a.js", 20, 0, "isAuth")
-    assert plan.nodes == [("Guard", {"uid": uid, "kind": "middleware", "name": "isAuth",
-                                     "file_path": "a.js", "line": 20, "scan_id": SID})]
+    assert _guards(plan) == [{"uid": uid, "kind": "middleware", "name": "isAuth",
+                              "file_path": "a.js", "line": 20, "scan_id": SID}]
     assert [x for x in plan.edges if x[0] == "GUARDS"] == [
         ("GUARDS", "Guard", {"uid": uid, "scan_id": SID},
          "EntryPoint", {"uid": show["uid"], "scan_id": SID}, {"scan_id": SID})]
