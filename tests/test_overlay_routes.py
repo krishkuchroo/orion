@@ -136,6 +136,15 @@ def test_an_entry_point_handler_gets_both_edges_from_one_guard(express_repo):
     ("get", "app.get('/x', /* isAuth, */ ctl.show)", ("GET", "/x", "false")),
     ("get", "app.get('/x', // isAuth,\n  ctl.show)", ("GET", "/x", "false")),
     ("get", "app.get('/x', /* staff */ isAuth, ctl.show)", ("GET", "/x", "true")),
+    # A guard called with a falsy literal may be switched off.
+    ("get", "app.get('/x', requireAuth(false), ctl.show)", ("GET", "/x", "unknown")),
+    ("get", "app.get('/x', requireRole('admin', 0), ctl.show)", ("GET", "/x", "unknown")),
+    ("get", "app.get('/x', requireAuth(null), ctl.show)", ("GET", "/x", "unknown")),
+    ("get", "app.get('/x', requireAuth(undefined), ctl.show)", ("GET", "/x", "unknown")),
+    ("get", "app.get('/x', requireAuth(/* strict */ false), ctl.show)", ("GET", "/x", "unknown")),
+    ("get", "app.get('/x', requireAuth(strict=None), ctl.show)", ("GET", "/x", "unknown")),
+    ("get", "app.get('/x', requireRole('false'), ctl.show)", ("GET", "/x", "true")),
+    ("get", "app.get('/x', requireRole(10), ctl.show)", ("GET", "/x", "true")),
     # Cut off at about 1000 characters: the handler is not in sight.
     ("get", 'app.get("/x", isAuth, (req, res) => { const a = "b...', ("GET", "/x", "unknown")),
     ("get", 'app.get("/x", (req, res) => { const a = par...', ("GET", "/x", "unknown")),

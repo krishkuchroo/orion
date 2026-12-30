@@ -117,6 +117,7 @@ _LEADING_COMMENTS = re.compile(r"\A(?:/\*.*?\*/\s*|//[^\n]*(?:\n\s*|\Z))+", re.D
 _DISABLED = re.compile(r"(?:required|enabled)\W{1,3}false", re.IGNORECASE)
 _DOTTED = re.compile(r"[\w$]+(?:\??\.[\w$]+)*")
 _KEYWORD_ARG = re.compile(r"(\w+)\s*=(?![=>])\s*")
+_FALSY_LITERALS = frozenset({"false", "0", "null", "undefined", "None"})
 _INLINE_FUNCTION = re.compile(r"(?:async\b\s*)?(?:function\b|lambda\b|\([^()]*\)\s*(?::[^=]*)?=>|[\w$]+\s*=>)")
 
 
@@ -306,6 +307,13 @@ def _guard_words(tokens: list[str], words: tuple[str, ...]) -> tuple[set[str], s
     return found, covered
 
 
+def _switched_off(arguments: str) -> bool:
+    """`(false)`, `('admin', 0)`, `(strict=None)`: a falsy literal among a call's own arguments."""
+    if not arguments.startswith("("):
+        return False
+    return any(_KEYWORD_ARG.sub("", a, count=1) in _FALSY_LITERALS for a in _split_group(arguments, 0, True)[1])
+
+
 def _standing(name: str, words: tuple[str, ...], arguments: str = "") -> str:
     """What a middleware's or decorator's dotted name says: "guard", "plain", or "unknown" when it may be a
     guard. Only the last segment can make it a guard (`auth.validate` is not one), and `arguments` can only
@@ -317,7 +325,7 @@ def _standing(name: str, words: tuple[str, ...], arguments: str = "") -> str:
         whole = all(i in covered or t in GUARD_GLUE for i, t in enumerate(tokens))
         strong = bool(found - GUARD_WEAK) or not GUARD_DEMANDS.isdisjoint(tokens)
         optional = (not GUARD_OPTIONAL_ARGS.isdisjoint(_tokens(arguments))
-                    or _DISABLED.search(arguments))
+                    or _DISABLED.search(arguments) or _switched_off(arguments))
         sure = whole and strong and not optional and GUARD_QUALIFIERS.isdisjoint(tokens)
         return "guard" if sure else "unknown"
     if not GUARD_DOUBTS.isdisjoint(tokens) or any(_guard_words(_tokens(o), words)[0] for o in owner):

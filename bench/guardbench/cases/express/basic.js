@@ -18,5 +18,6 @@ app.post("/search", validate({ token: String }), users.list);
 app.post("/signin", rateLimit({ message: "login later" }), users.login);
 app.get("/wrapped", requireAuth(users.me));
 app.get("/a", isLoggedIn, users.me); app.get("/b", users.list);
+app.get('/x', requireAuth(false), show);
 
 module.exports = app;

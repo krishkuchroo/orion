@@ -16,6 +16,7 @@
     {"file": "basic.js", "line": 19, "http_method": "GET", "route": "/wrapped", "expect": "true", "note": "guard wrapped around the handler"},
     {"file": "basic.js", "line": 20, "http_method": "GET", "route": "/a", "expect": "true", "note": "first of two routes on one line"},
     {"file": "basic.js", "line": 20, "http_method": "GET", "route": "/b", "expect": "false", "note": "second of two routes on one line"},
+    {"file": "basic.js", "line": 21, "http_method": "GET", "route": "/x", "expect": "unknown", "note": "what requireAuth(false) enforces is not visible"},
     {"file": "names.js", "line": 7, "http_method": "POST", "route": "/login", "expect": "false", "note": "the handler's own name is not a guard"},
     {"file": "names.js", "line": 8, "http_method": "POST", "route": "/login-factory", "expect": "false", "note": "a call that makes the login handler"},
     {"file": "names.js", "line": 9, "http_method": "POST", "route": "/login-limited", "expect": "false", "note": "a rate limiter"},
