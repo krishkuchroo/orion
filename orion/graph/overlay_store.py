@@ -14,6 +14,7 @@ The names below are what `GraphDB.schema()` hides, so `get_schema` reads as if t
 from __future__ import annotations
 
 import json
+import logging
 from collections import defaultdict
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
@@ -49,6 +50,8 @@ OVERLAY_REL_PROPS: dict[str, tuple[str, ...]] = {"FLOWS_TO": ("provenance",)}
 # Overlay relationships that start at a base node. The others start at an overlay node and go with it.
 _FLOW_RELS = ("STARTS_AT", "ENDS_AT", "STEP")
 _RELS_FROM_BASE = {"CpgMethod": ("HAS_PARAM", "HAS_TEXT"), "CandidateFlow": _FLOW_RELS}
+
+_log = logging.getLogger(__name__)
 
 COMPLETE = "complete"
 MISSING = "missing"
@@ -227,10 +230,10 @@ def _pair_text(methods: list[dict], chunks: list[dict]) -> list[dict]:
     return pairs
 
 
-def link_text(scan_id: str) -> int:
+def link_text(scan_id: str, *, mismatches: list[str] | None = None) -> int:
     """Link each function to the Chunk that holds its text: (CpgMethod)-[:HAS_TEXT]->(Chunk). Run it when
     both the graph and the text index are written; it replaces the links of an earlier run. Returns how
-    many were created, 0 for a scan that was never indexed."""
+    many were created, 0 for a scan that was never indexed. A shortfall is logged and added to `mismatches`."""
     with _connect() as (_, session):
         chunks = [dict(r) for r in session.run(
             "MATCH (c:Chunk {scan_id:$sid}) RETURN elementId(c) AS id, c.file AS file, c.span AS span", sid=scan_id)]
@@ -243,14 +246,21 @@ def link_text(scan_id: str) -> int:
                "UNWIND $rows AS row MATCH (m:CpgMethod {scan_id:$sid, full_name: row.m}) "
                "MATCH (c:Chunk) WHERE elementId(c) = row.c CREATE (m)-[:HAS_TEXT {scan_id:$sid}]->(c)",
                _pair_text(methods, chunks), lambda _, counters: counters.relationships_created)
-        return w.result()["counts"]["edges"]["HAS_TEXT"]["written"]
+        out = w.result()
+    for m in out["mismatches"]:
+        _log.warning("scan %s: %s", scan_id, m)
+        if mismatches is not None:
+            mismatches.append(m)
+    return out["counts"]["edges"]["HAS_TEXT"]["written"]
 
 
 # ─────────────────────────────── refresh and status ───────────────────────────────
 def refresh_flows(scan_id: str) -> dict:
     """Redo the flow level for the CandidateFlows now in the graph (after `orion reanalyze`), from the call
-    roles, routes and entry points the overlay left there. Returns the same shape as `write`. The rolled-up
-    counts (`n_flows` and the summaries) are not touched."""
+    roles, routes and entry points the overlay left there. Returns the same shape as `write`.
+
+    Only the flow level: call roles, rolled-up counts (`n_flows` too) and summaries stay as the last full build
+    left them, even when the sink hints have changed since."""
     from . import overlay
     with _connect() as (_, session):
         def rows(cypher: str) -> list[dict]:
@@ -290,3 +300,38 @@ def status(scan_id: str) -> str:
     """"complete", "error: ...", or "missing" for a scan built without an overlay (or before there was one)."""
     record = scans.get_record(scan_id) or {}
     return record.get("overlay") or MISSING
+
+
+_REDO_FAILED = tuple(f"error: {stage} failed: " for stage in ("refresh_flows", "link_text"))
+
+
+def can_redo(state: str) -> bool:
+    """True when `redo` can work on a scan with this status: the build wrote a whole overlay, and if anything
+    has failed since, it was an earlier `redo`. Any other error needs a rebuild."""
+    return state == COMPLETE or state.startswith(_REDO_FAILED)
+
+
+def redo(scan_id: str, stage: str) -> tuple[str, list[str]]:
+    """Run one stage again, "refresh_flows" or "link_text", because what it reads has changed. Records and
+    returns (the overlay's status, mismatches). A scan `can_redo` refuses is left as it is.
+
+    After a failed redo both stages run: the one that failed is still out of date, whichever was asked for."""
+    state = status(scan_id)
+    if not can_redo(state):
+        return state, []
+    mismatches: list[str] = []
+    for name in (stage,) if state == COMPLETE else ("refresh_flows", "link_text"):
+        try:
+            if name == "refresh_flows":
+                found = refresh_flows(scan_id)["mismatches"]
+            else:
+                link_text(scan_id, mismatches=(found := []))
+        except Exception as exc:  # noqa: BLE001 -- the scan is good without it; the record says what is not
+            state = error_status(f"{name} failed: {type(exc).__name__}: {exc}")
+            break
+        mismatches += found
+        state = error_status(f"{name} failed: {len(found)} mismatches") if found else COMPLETE
+        if found:
+            break
+    scans.set_overlay(scan_id, state)
+    return state, mismatches

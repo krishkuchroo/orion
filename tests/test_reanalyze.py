@@ -141,7 +141,8 @@ def test_nodegoat_reanalyze_equals_build(neo4j_driver, scan_ids):
     assert not graph_snapshot.diff(golden, built)
 
 
-def test_reanalyze_refreshes_the_overlay_flow_level(live_neo4j_writes, neo4j_driver, scan_ids, repo, monkeypatch):  # noqa: F811
+def test_reanalyze_refreshes_the_overlay_flow_level(live_neo4j_writes, neo4j_driver, scan_ids, repo, monkeypatch,  # noqa: F811
+                                                     capsys):
     """The new CandidateFlows get their flow level back; if that fails the flows stay and the record says so."""
     from orion.graph import overlay_store
     sid = scan_ids()
@@ -155,7 +156,19 @@ def test_reanalyze_refreshes_the_overlay_flow_level(live_neo4j_writes, neo4j_dri
     def boom(scan_id):
         raise RuntimeError("refresh exploded")
 
-    monkeypatch.setattr(overlay_store, "refresh_flows", boom)
+    with monkeypatch.context() as m:
+        m.setattr(overlay_store, "refresh_flows", boom)
+        capsys.readouterr()
+        assert cli.main(["reanalyze", "--scan-id", sid]) == 0
+        err = capsys.readouterr().err
+    assert "refresh exploded" in err and "run it again" in err and "from the last full build" in err
+    assert _shape(neo4j_driver, sid)[0] == before[0] and "STEP" not in _shape(neo4j_driver, sid)[1]
+    assert overlay_store.status(sid) == "error: refresh_flows failed: RuntimeError: refresh exploded"
+
+    assert cli.main(["reanalyze", "--scan-id", sid]) == 0       # one bad moment is not for ever
+    assert _shape(neo4j_driver, sid) == before and overlay_store.status(sid) == "complete"
+
+    scans.set_overlay(sid, "error: 3 mismatches")               # the build's own failure: refreshing can't mend it
+    capsys.readouterr()
     assert cli.main(["reanalyze", "--scan-id", sid]) == 0
-    assert _shape(neo4j_driver, sid)[0] == before[0]
-    assert overlay_store.status(sid) == "error: RuntimeError: refresh exploded"
+    assert "orion scan <repo>" in capsys.readouterr().err and overlay_store.status(sid) == "error: 3 mismatches"

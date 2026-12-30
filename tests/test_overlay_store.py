@@ -13,6 +13,7 @@ import pytest
 from orion import config, graph_build, graphdb, mcp_server, strategies
 from orion.graph import joern_adapter, overlay, overlay_store, pathfind, persist, profiles, scans, schema
 from tests.test_overlay_roles import SID, Env
+from tests.test_scan_record import repo  # noqa: F401 -- fixture: Express repo + tiny Joern envelope
 from tests.test_schema_contract import _described
 
 KEYS = {"method_props": ("CpgMethod", "full_name"), "call_props": ("CpgCall", "uid"),
@@ -205,6 +206,66 @@ def test_a_call_visited_twice_keeps_both_steps(small, neo4j_driver):
     plan.edges.append((*step[:5], {**step[5], "i": 99}))
     assert overlay_store.write(plan)["mismatches"] == []
     assert _overlay_counts(neo4j_driver, sid)["STEP"] == sum(e[0] == "STEP" for e in plan.edges)
+
+
+def test_link_text_reports_a_shortfall(small, monkeypatch, caplog):
+    sid, _, plan = small
+    overlay_store.write(plan)
+    monkeypatch.setattr(overlay_store, "_pair_text", lambda methods, chunks: [{"m": "a.js::show", "c": "4:gone:1"}])
+    with pytest.raises(persist.PersistMismatch, match="HAS_TEXT"):
+        overlay_store.link_text(sid)
+    monkeypatch.setenv("ORION_PERSIST_STRICT", "0")
+    found: list[str] = []
+    assert overlay_store.link_text(sid, mismatches=found) == 0
+    assert found == ["edges HAS_TEXT: expected 1, written 0"] and found[0] in caplog.text
+
+
+def test_every_write_stays_inside_its_scan(live_neo4j_writes, neo4j_driver, scan_ids, tmp_path):
+    """Two scans of the same code share every full_name. Nothing done to one may show in the other."""
+    ours, theirs = scan_ids("ours"), scan_ids("theirs")
+    plans = {}
+    for sid in (ours, theirs):
+        batch, plans[sid] = _small_plan(tmp_path, sid)
+        persist.persist(batch)
+        _q(neo4j_driver, "CREATE (:Chunk {scan_id:$sid, file:'a.js', span:'a.js:1-9', text:'t'})", sid=sid)
+    bare = _everything(neo4j_driver, theirs)
+    steps = [lambda: overlay_store.write(plans[ours]), lambda: overlay_store.link_text(ours),
+             lambda: overlay_store.refresh_flows(ours), lambda: overlay_store.clear(ours, keep_findings=False)]
+    for step in steps:
+        step()
+        assert _everything(neo4j_driver, theirs) == bare
+    overlay_store.write(plans[theirs])
+    overlay_store.link_text(theirs)
+    laid = _everything(neo4j_driver, theirs)
+    for step in steps:
+        step()
+        assert _everything(neo4j_driver, theirs) == laid
+
+
+@pytest.mark.parametrize("how", ["overlay=False", "plan fails", "link fails"])
+def test_a_rebuild_drops_the_old_overlay(live_neo4j_writes, neo4j_driver, scan_ids, repo, monkeypatch, how):  # noqa: F811
+    sid = scan_ids()
+
+    def rebuild(**kwargs):
+        graph_build.build(repo, "jssrc", stream=False, scan_id=sid, **kwargs)
+
+    rebuild(overlay=False)
+    bare = _everything(neo4j_driver, sid)[0]
+    rebuild()
+    assert overlay_store.status(sid) == "complete" and _overlay_counts(neo4j_driver, sid)["Repo"] == 1
+    _q(neo4j_driver, "CREATE (:Finding {scan_id:$sid, uid:'f'})", sid=sid)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("no plan")
+
+    if how != "overlay=False":
+        monkeypatch.setattr(*((overlay, "build_plan") if how == "plan fails" else (overlay_store, "link_text")), boom)
+    rebuild(overlay=how != "overlay=False")
+    counts = _overlay_counts(neo4j_driver, sid)
+    assert counts == {**dict.fromkeys(counts, 0), "Finding": 1}
+    strip = lambda rows: [r for r in rows if '"OrionScan"' not in r and '"Finding"' not in r]
+    assert strip(_everything(neo4j_driver, sid)[0]) == strip(bare)
+    assert overlay_store.status(sid) == ("missing" if how == "overlay=False" else "error: RuntimeError: no plan")
 
 
 def test_scan_without_an_overlay_is_missing(live_neo4j_writes, scan_ids):

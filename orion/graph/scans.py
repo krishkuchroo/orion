@@ -34,8 +34,8 @@ from .schema import NODE_KEY
 
 # Every label a node carrying a scan_id can have. NODE_KEY = the static graph (persist); Chunk = the
 # semantic index (embed.py); OrionScan = the scan record; the rest = the security overlay
-# (overlay_store.OVERLAY_LABELS, spelled out because that module imports this one). A new label carrying scan_id must be added
-# here or a scan delete misses it (tests/test_scan_delete.py checks the live database).
+# (overlay_store.OVERLAY_LABELS, spelled out because that module imports this one). A new label carrying
+# scan_id must be added here or a scan delete misses it (tests/test_scan_delete.py checks the live database).
 SCAN_LABELS: tuple[str, ...] = (*NODE_KEY, "Chunk", "OrionScan",
                                 "Guard", "Repo", "Folder", "Finding", "Route")
 
@@ -136,6 +136,12 @@ def set_status(scan_id: str, status: str) -> None:
     with _session() as s:
         s.run(f"MATCH (r:{RECORD} {{scan_id:$sid}}) SET r.status = $status",
               sid=scan_id, status=status).consume()
+
+
+def set_overlay(scan_id: str, overlay: str) -> None:
+    """Record the overlay's status (see overlay_store.status) and nothing else."""
+    with _session() as s:
+        s.run(f"MATCH (r:{RECORD} {{scan_id:$sid}}) SET r.overlay = $overlay", sid=scan_id, overlay=overlay).consume()
 
 
 def get_record(scan_id: str) -> dict | None:

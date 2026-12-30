@@ -5,7 +5,7 @@ and CONTAINS_CALL, and all of those are persisted. So after a sink-hint or pathf
 existing scan's flows can be rebuilt without re-parsing the repo: load those into a
 `schema.Batch`, run pathfind with the profile the scan was built with (as the CURRENT code defines
 it), then replace the scan's :CandidateFlow nodes and nothing else. If the scan has a
-security overlay, its flow level is redone for the new flows (overlay_store.refresh_flows).
+security overlay, its flow level is redone for the new flows (overlay_store.redo).
 
 Gated like `--scan-id`: the scan needs a complete OrionScan record, and `engine`, when given, must
 agree with the recorded profile -- reanalyzing a default scan with the lm sinks would put lm flows
@@ -73,7 +73,7 @@ def _check(scan_id: str, engine: str | None) -> dict:
 def reanalyze(scan_id: str, engine: str | None = None) -> dict:
     """Replace `scan_id`'s CandidateFlows with a fresh pathfind over its persisted call graph.
     Returns {"scan_id", "profile", "removed", "written", "pathfind", "overlay"}; "overlay" is the
-    overlay's status, which starts "error:" when only its refresh failed."""
+    overlay's status, which starts "error:" when it is not up to date with the new flows."""
     rec = _check(scan_id, engine)
     profile = profile_named(rec.get("profile") or "")
     driver = GraphDatabase.driver(config.NEO4J_URI, auth=config.NEO4J_AUTH)
@@ -92,13 +92,9 @@ def reanalyze(scan_id: str, engine: str | None = None) -> dict:
                        "CandidateFlow": written["counts"].get("CandidateFlow", {}).get("written", 0)}
     counts["mismatches"] = counts.get("mismatches", []) + written["mismatches"]
     counts["precompute"] = {**counts.get("precompute", {}), "pathfind": summary}
-    overlay = rec.get("overlay")
-    if overlay == overlay_store.COMPLETE:
-        try:
-            counts["mismatches"] += overlay_store.refresh_flows(scan_id)["mismatches"]
-        except Exception as exc:  # noqa: BLE001 -- the flows are good; only their overlay is not
-            overlay = overlay_store.error_status(exc)
-    scans.mark_complete(scan_id, counts, overlay=overlay, reanalyzed_at=scans._now())
+    overlay, mismatches = overlay_store.redo(scan_id, "refresh_flows")
+    counts["mismatches"] += [f"overlay {m}" for m in mismatches]
+    scans.mark_complete(scan_id, counts, reanalyzed_at=scans._now())
     return {"scan_id": scan_id, "profile": profile.name, "removed": removed,
             "written": counts["nodes"]["CandidateFlow"], "pathfind": summary,
-            "overlay": overlay or overlay_store.MISSING}
+            "overlay": overlay}

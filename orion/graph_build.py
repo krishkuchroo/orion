@@ -87,23 +87,37 @@ def _precompute(on_event: OnEvent | None, label: str, fn) -> dict:
         return {"error": f"{type(exc).__name__}: {exc}"}
 
 
-def _write_overlay(batch, envelope: dict, profile: profiles.Profile, repo_path: str,
-                   on_event: OnEvent | None) -> str:
-    """Lay the security overlay over the persisted scan and return its status for the scan record. Same
-    contract as `_precompute`: a failure is one 'build'/'error' event, never a failed build."""
+def _write_overlay(scan_id: str, make_plan, on_event: OnEvent | None) -> tuple[str | None, list[str]]:
+    """Lay the security overlay over the persisted scan; (its status for the scan record, mismatches). Same
+    contract as `_precompute`: a failure is one 'build'/'error' event, never a failed build.
+
+    `make_plan()` gives the OverlayPlan; None means no overlay is wanted. Persist does not know the overlay's
+    labels, so an earlier build's overlay is always cleared first, and a half-written one is cleared too."""
+    mismatches: list[str] = []
+
     def run() -> dict:
-        written = overlay_store.write(overlay_plan.build_plan(batch, envelope, profile, repo_path))
-        return {**written, "linked": overlay_store.link_text(batch.scan_id)}
+        overlay_store.clear(scan_id)
+        if make_plan is None:
+            return {}
+        mismatches.extend(overlay_store.write(make_plan())["mismatches"])
+        return {"linked": overlay_store.link_text(scan_id, mismatches=mismatches)}
 
     out = _precompute(on_event, "overlay", run)
     if "error" in out:
-        return overlay_store.error_status(out["error"])
+        try:
+            overlay_store.clear(scan_id)
+        except Exception:  # noqa: BLE001 -- best-effort; the failure itself is already reported
+            pass
+        return overlay_store.error_status(out["error"]), []
+    if make_plan is None:
+        return None, []
     if on_event is not None:
         on_event(_event("build", "timing", detail=f"overlay: {out['linked']} functions linked to their text"))
-        if out["mismatches"]:
+        if mismatches:
             on_event(_event("build", "warn", detail="the overlay was not written as planned -- "
-                                                    + "; ".join(out["mismatches"])))
-    return overlay_store.COMPLETE
+                                                    + "; ".join(mismatches)))
+    status = f"error: {len(mismatches)} mismatches" if mismatches else overlay_store.COMPLETE
+    return status, [f"overlay {m}" for m in mismatches]
 
 
 def _record_counts(summary, **precompute) -> dict:
@@ -176,7 +190,8 @@ def build(repo_path: str, language: str | None = None,
     `scan_id_for`).
 
     `overlay` adds the security overlay (graph/overlay.py) once persist and `on_batch` are both done. It
-    changes nothing persist wrote, and a failure is recorded on the scan instead of raised."""
+    changes nothing persist wrote, and a failure is recorded on the scan instead of raised. False leaves
+    the scan without one, even when an earlier build of it had one."""
     scan_id = scan_id or scan_id_for(repo_path, profile)
     frontend, display_language = joern_adapter.resolve_language(repo_path, language)
     if on_event is not None:
@@ -256,9 +271,11 @@ def build(repo_path: str, language: str | None = None,
         th.join()
     else:
         summary, _ = _timed(on_event, "persist", lambda: persist.persist(batch))
-    overlay_status = _write_overlay(batch, envelope, profile, repo_path, on_event) if overlay else None
-    scans.mark_complete(scan_id, _record_counts(summary, reachability=reach, centrality=cent,
-                                                pathfind=flows), overlay=overlay_status)
+    make_plan = (lambda: overlay_plan.build_plan(batch, envelope, profile, repo_path)) if overlay else None
+    overlay_status, overlay_mismatches = _write_overlay(scan_id, make_plan, on_event)
+    counts = _record_counts(summary, reachability=reach, centrality=cent, pathfind=flows)
+    counts["mismatches"] = counts["mismatches"] + overlay_mismatches
+    scans.mark_complete(scan_id, counts, overlay=overlay_status)
     if on_event is not None:
         warn = _persist_warning(summary)
         if warn is not None:

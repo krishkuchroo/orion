@@ -231,9 +231,11 @@ def _scan_pipeline(args: argparse.Namespace, on_run_dir) -> int:
             # ---- overlay: the text was just re-indexed, so link the functions to it again ----
             from .graph import overlay_store
             try:
-                overlay_store.link_text(scan_id)
+                overlay_state = overlay_store.redo(scan_id, "link_text")[0]
             except Exception as exc:  # noqa: BLE001 -- best-effort, like the index itself
-                on_event(_event("build", "error", detail=f"linking functions to their text failed: {exc}"))
+                overlay_state = overlay_store.error_status(exc)
+            if overlay_state.startswith("error:"):
+                on_event(_event("build", "error", detail=f"this scan's overlay is not usable: {overlay_state}"))
             # ---- end overlay ----
 
     # Best-effort: ensure the GLOBAL exploit-reference corpus is indexed (once) so the verifier's
@@ -499,8 +501,14 @@ def _run_reanalyze(args: argparse.Namespace) -> int:
     pf = out["pathfind"]
     print(f"reanalyzed {out['scan_id']} (profile {out['profile']}): {out['removed']} CandidateFlows removed, "
           f"{out['written']} written ({pf['sources']} sources, {pf['sinks']} sink hits)")
-    if out["overlay"].startswith("error:"):     # overlay
-        print(f"orion reanalyze: the overlay's flow level was not refreshed: {out['overlay']}", file=sys.stderr)
+    # ---- overlay ----
+    from .graph import overlay_store
+    if out["overlay"].startswith("error:"):
+        cure = "run it again" if overlay_store.can_redo(out["overlay"]) else "rebuild with: orion scan <repo>"
+        print(f"orion reanalyze: the overlay was not refreshed ({out['overlay']}); {cure}", file=sys.stderr)
+    if out["overlay"] != overlay_store.MISSING:
+        print("orion reanalyze: the overlay's roles and rolled-up counts are from the last full build", file=sys.stderr)
+    # ---- end overlay ----
     return 0
 
 
