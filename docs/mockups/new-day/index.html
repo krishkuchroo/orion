@@ -3,64 +3,54 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Directions D, E, F - Orion (mockups)</title>
+<title>Chosen design, all seven screens - Orion (mockups)</title>
 <style>
-@font-face{font-family:"Inter";src:url("fonts/inter-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+@font-face{font-family:"Geist";src:url("fonts/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
 *{box-sizing:border-box}
-body{margin:0;padding:36px 36px 56px;font-family:"Inter",system-ui,sans-serif;font-size:16px;line-height:1.5;background:#F3F4F6;color:#1B1F27}
-h1{margin:0;font-size:30px;line-height:1.15;font-weight:650;letter-spacing:-.02em}
-.intro{margin:10px 0 30px;max-width:86ch;font-size:17px;color:#4A5262}
-.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
-.dir{background:#fff;border:1px solid #E2E5EB;border-radius:14px;padding:20px;box-shadow:0 1px 2px rgba(22,26,34,.05)}
-.dir h2{margin:0;font-size:22px;font-weight:650;letter-spacing:-.015em}
-.dir .one{margin:6px 0 12px;min-height:7.5em;color:#2B313D}
-.dir dl{margin:0 0 6px;font-size:15px;color:#4A5262;display:grid;grid-template-columns:7.2em minmax(0,1fr);gap:4px 10px;min-height:9.5em;align-content:start}
-.dir dt{font-weight:600;color:#1B1F27}
-.dir dd{margin:0}
-.shot{margin-top:14px}
-.shot .cap{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;font-weight:600}
-.shot .cap a{color:#4335B8}
-.frame{position:relative;overflow:hidden;border-radius:10px;border:1px solid #D5D9E0;background:#fff;aspect-ratio:1440/900}
+body{margin:0;padding:36px 36px 56px;font-family:"Geist",system-ui,sans-serif;font-size:16px;line-height:1.5;background:#0C0E11;color:#C5CAD3}
+h1{margin:0;font-size:30px;line-height:1.15;font-weight:650;letter-spacing:-.02em;color:#F2F4F7}
+.intro{margin:10px 0 0;max-width:84ch;font-size:17px}
+.chg{margin:16px 0 30px;padding:0;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.chg li{padding:14px 16px;border:1px solid #252A33;border-radius:12px;background:#14171C}
+.chg b{display:block;color:#2FC7B3;font-weight:650}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.shot{padding:16px;border:1px solid #252A33;border-radius:14px;background:#14171C}
+.shot .cap{display:flex;justify-content:space-between;align-items:baseline}
+.shot .cap b{font-size:19px;color:#F2F4F7;font-weight:650}
+.shot .cap a,.foot a{color:#2FC7B3;font-weight:550}
+.shot p{margin:2px 0 12px;color:#8A919E}
+.frame{position:relative;overflow:hidden;border-radius:10px;border:1px solid #252A33;aspect-ratio:1440/900}
 .frame iframe{position:absolute;top:0;left:0;width:1440px;height:900px;border:0;transform-origin:0 0;pointer-events:none}
 .frame a{position:absolute;inset:0}
-.foot{margin-top:32px;color:#4A5262;max-width:86ch}
-.foot a{color:#4335B8}
-:focus-visible{outline:2px solid #4335B8;outline-offset:2px}
+.foot{margin-top:30px;color:#8A919E}
+:focus-visible{outline:2px solid #2FC7B3;outline-offset:2px}
 </style>
 </head>
 <body>
-<h1>Three directions, each modelled on shipped products</h1>
-<p class="intro">The same two screens (the findings list and one finding) with the same example content. Each direction says which real products it borrows from and what it takes; none copies a product's branding or exact look. Pick one, or name the parts you like from each. Click a picture to open it full size.</p>
+<h1>Data flow, dark: all seven screens</h1>
+<p class="intro">Direction E with the three changes asked for. Same example content as before. Click a picture to open it full size; the pages link to each other through the menu.</p>
+<ul class="chg">
+  <li><b>Dark</b>The whole app is dark; E's layout, cards and split flow panel are kept.</li>
+  <li><b>Ask is always there</b>An Ask box is docked at the bottom of every screen, with one-click questions. On a finding it asks about that finding.</li>
+  <li><b>Highlights show the flaw</b>Source, step and sink lines are coloured, numbered and labelled to match the flow steps, and an amber note marks where the check is missing.</li>
+</ul>
 <div class="grid">
-  <section class="dir">
-    <h2>D. Triage</h2>
-    <p class="one">A light table of findings with count tabs and two-line rows; on a finding, the verifier's message sits inside the code at the flagged line, with every fact in a right rail.</p>
-    <dl><dt>Borrows from</dt><dd>GitHub code scanning, Sentry</dd><dt>What it takes</dt><dd>Count tabs and two-line rows; the message under the flagged line with the path steps; right rail of facts; large counts in the header.</dd><dt>Look</dt><dd>Light. Inter. Indigo actions, red for confirmed.</dd></dl>
-    <div class="shot"><div class="cap"><span>Findings</span><a href="directions/d/findings.html">Open full size</a></div>
-      <div class="frame"><iframe src="directions/d/findings.html" title="Direction D, findings" tabindex="-1"></iframe><a href="directions/d/findings.html" aria-label="Open direction D, findings"></a></div></div>
-    <div class="shot"><div class="cap"><span>One finding</span><a href="directions/d/finding.html">Open full size</a></div>
-      <div class="frame"><iframe src="directions/d/finding.html" title="Direction D, one finding" tabindex="-1"></iframe><a href="directions/d/finding.html" aria-label="Open direction D, one finding"></a></div></div>
-  </section>
-  <section class="dir">
-    <h2>E. Data flow</h2>
-    <p class="one">Findings as cards, the top one open with a code preview and a sentence naming source and sink; a finding is a split panel with numbered flow steps beside the code they point to.</p>
-    <dl><dt>Borrows from</dt><dd>Snyk Code, Semgrep</dd><dt>What it takes</dt><dd>Issue cards with a code preview; filters down the left; the split data-flow view where steps and code lines share numbers and colours.</dd><dt>Look</dt><dd>Light, warm white. Geist. Teal actions; blue source, red sink.</dd></dl>
-    <div class="shot"><div class="cap"><span>Findings</span><a href="directions/e/findings.html">Open full size</a></div>
-      <div class="frame"><iframe src="directions/e/findings.html" title="Direction E, findings" tabindex="-1"></iframe><a href="directions/e/findings.html" aria-label="Open direction E, findings"></a></div></div>
-    <div class="shot"><div class="cap"><span>One finding</span><a href="directions/e/finding.html">Open full size</a></div>
-      <div class="frame"><iframe src="directions/e/finding.html" title="Direction E, one finding" tabindex="-1"></iframe><a href="directions/e/finding.html" aria-label="Open direction E, one finding"></a></div></div>
-  </section>
-  <section class="dir">
-    <h2>F. Console</h2>
-    <p class="one">A dark, dense list grouped by verdict that fits all eight findings on one screen; a finding reads as one document with a details panel, a three-stop path tracker and an Ask box in place.</p>
-    <dl><dt>Borrows from</dt><dd>Linear, Vercel, Aikido</dd><dt>What it takes</dt><dd>Compact rows with small status icons and keyboard hints; the properties panel; the step tracker; dot-and-word status and monospace ids.</dd><dt>Look</dt><dd>Dark. Inter. Soft violet accent, red for confirmed.</dd></dl>
-    <div class="shot"><div class="cap"><span>Findings</span><a href="directions/f/findings.html">Open full size</a></div>
-      <div class="frame"><iframe src="directions/f/findings.html" title="Direction F, findings" tabindex="-1"></iframe><a href="directions/f/findings.html" aria-label="Open direction F, findings"></a></div></div>
-    <div class="shot"><div class="cap"><span>One finding</span><a href="directions/f/finding.html">Open full size</a></div>
-      <div class="frame"><iframe src="directions/f/finding.html" title="Direction F, one finding" tabindex="-1"></iframe><a href="directions/f/finding.html" aria-label="Open direction F, one finding"></a></div></div>
-  </section>
+  <section class="shot"><div class="cap"><b>Findings</b><a href="final/findings.html">Open full size</a></div><p>Verdict counts, then finding cards; the top one is open with the flagged line marked.</p>
+    <div class="frame"><iframe src="final/findings.html" title="Findings" tabindex="-1"></iframe><a href="final/findings.html" aria-label="Open Findings"></a></div></section>
+  <section class="shot"><div class="cap"><b>One finding</b><a href="final/finding.html">Open full size</a></div><p>Numbered flow steps on the left match coloured, labelled lines in the code on the right.</p>
+    <div class="frame"><iframe src="final/finding.html" title="One finding" tabindex="-1"></iframe><a href="final/finding.html" aria-label="Open One finding"></a></div></section>
+  <section class="shot"><div class="cap"><b>Ask</b><a href="final/ask.html">Open full size</a></div><p>Question, the steps taken, the answer, and the places it relies on.</p>
+    <div class="frame"><iframe src="final/ask.html" title="Ask" tabindex="-1"></iframe><a href="final/ask.html" aria-label="Open Ask"></a></div></section>
+  <section class="shot"><div class="cap"><b>Graph</b><a href="final/graph.html">Open full size</a></div><p>Step into folders and files; pick a flow to see its path.</p>
+    <div class="frame"><iframe src="final/graph.html" title="Graph" tabindex="-1"></iframe><a href="final/graph.html" aria-label="Open Graph"></a></div></section>
+  <section class="shot"><div class="cap"><b>Review</b><a href="final/review.html">Open full size</a></div><p>What changed for security between two commits.</p>
+    <div class="frame"><iframe src="final/review.html" title="Review" tabindex="-1"></iframe><a href="final/review.html" aria-label="Open Review"></a></div></section>
+  <section class="shot"><div class="cap"><b>Scan a repo</b><a href="final/connect.html">Open full size</a></div><p>Start a scan, follow its four phases, open past runs.</p>
+    <div class="frame"><iframe src="final/connect.html" title="Scan a repo" tabindex="-1"></iframe><a href="final/connect.html" aria-label="Open Scan a repo"></a></div></section>
+  <section class="shot"><div class="cap"><b>Settings</b><a href="final/settings.html">Open full size</a></div><p>The active model and what Orion needs to run.</p>
+    <div class="frame"><iframe src="final/settings.html" title="Settings" tabindex="-1"></iframe><a href="final/settings.html" aria-label="Open Settings"></a></div></section>
 </div>
-<p class="foot">What was looked at and what each product does: <a href="research.md">research.md</a>. Turned down earlier and kept for reference: <a href="round-two.html">round two (A, B, C)</a> and <a href="first-round.html">the first round</a>.</p>
+<p class="foot">Earlier rounds, kept for reference: <a href="round-three.html">round three (D, E, F)</a>, <a href="round-two.html">round two (A, B, C)</a>, <a href="first-round.html">the first round</a>. Research notes: <a href="research.md">research.md</a>.</p>
 <script>
   function fit() {
     document.querySelectorAll(".frame").forEach(function (f) {

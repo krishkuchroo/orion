@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graph - Orion (mockup)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <a class="brand" href="findings.html"><span class="mark">O</span>Orion</a>
+    <a class="repo" href="connect.html"><b>apiserver<svg class="ic " width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 6 4.5 4.5L12.5 6"/></svg></b><span>b04d089, Go</span></a>
+    <nav class="nav" aria-label="Sections"><a href="findings.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.1M2.5 8h.1M2.5 12h.1"/></svg>Findings<span class="n">8</span></a><a href="ask.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5V3.5Z"/></svg>Ask<span class="n"></span></a><a href="graph.html" aria-current="page"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3.5" cy="8" r="1.7"/><circle cx="12.5" cy="3.8" r="1.7"/><circle cx="12.5" cy="12.2" r="1.7"/><path d="m5 7.3 6-2.8M5 8.7l6 2.8"/></svg>Graph<span class="n"></span></a><a href="review.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4" cy="3.8" r="1.6"/><circle cx="4" cy="12.2" r="1.6"/><circle cx="12" cy="12.2" r="1.6"/><path d="M4 5.4v5.2M12 10.6V7.5c0-1.6-1-2.6-2.6-2.6H8"/></svg>Review<span class="n"></span></a><a href="settings.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.1"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2"/></svg>Settings<span class="n"></span></a><hr><a href="connect.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.500V8l2.400 1.600"/></svg>All runs</a></nav>
+    <div class="bot">
+      <a class="modelc" href="settings.html"><small><i class="dot"></i>Local model</small><b>qwen3.5-4b-4bit-local</b></a>
+      <a class="btn" href="connect.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>Scan a repo</a>
+    </div>
+  </aside>
+  <div class="col">
+    <main class="main"><div class="ph"><div><h1>Graph</h1><p>Start at the repo and step into a folder or file. Pick a flow to see its path.</p></div></div>
+    <nav class="crumbs" aria-label="Where you are"><a href="#">apiserver</a>/<a href="#">pkg</a>/<b>server</b></nav>
+    <div class="card stats">
+      <div><b>412</b><span>functions</span></div><div><b>31</b><span>entry points</span></div>
+      <div><b>20</b><span>routes</span><small>8 without a guard</small></div><div><b>57</b><span>sinks</span></div>
+      <div><b>12</b><span>flows</span></div><div><b>2</b><span>findings</span></div>
+    </div>
+    <div class="gcols">
+      <div>
+        <div class="zc"><a class="card z" href="#"><div class="k"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 4h4.4l1.4 1.6h6.6v7.200H1.8V4Z"/></svg>Folder<b>egressselector</b></div><p><b>2</b> entry points, <b class="">0</b> without a guard</p><p><b>9</b> sinks, <b>3</b> flows</p></a><a class="card z" href="#"><div class="k"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 4h4.4l1.4 1.6h6.6v7.200H1.8V4Z"/></svg>Folder<b>filters</b></div><p><b>11</b> entry points, <b class="w">2</b> without a guard</p><p><b>4</b> sinks, <b>1</b> flows</p></a><a class="card z" href="#"><div class="k"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 4h4.4l1.4 1.6h6.6v7.200H1.8V4Z"/></svg>Folder<b>healthz</b></div><p><b>6</b> entry points, <b class="w">6</b> without a guard</p><p><b>1</b> sinks, <b>0</b> flows</p></a><a class="card z" href="#"><div class="k"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 4h4.4l1.4 1.6h6.6v7.200H1.8V4Z"/></svg>Folder<b>options</b></div><p><b>0</b> entry points, <b class="">0</b> without a guard</p><p><b>14</b> sinks, <b>2</b> flows</p></a><a class="card z" href="#"><div class="k"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 1.8h5l3 3v9.4H4V1.8Z"/><path d="M9 1.8v3h3"/></svg>File<b>config.go</b></div><p><b>4</b> entry points, <b class="">0</b> without a guard</p><p><b>6</b> sinks, <b>2</b> flows</p></a><a class="card z" href="#"><div class="k"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 1.8h5l3 3v9.4H4V1.8Z"/><path d="M9 1.8v3h3"/></svg>File<b>secure_serving.go</b></div><p><b>1</b> entry points, <b class="">0</b> without a guard</p><p><b>5</b> sinks, <b>1</b> flows</p></a></div>
+        <div class="h2">Flows in this folder <span>3</span></div>
+        <ol class="card fl" style="overflow:hidden"><li><a href="#" aria-current="true"><b>F3</b><span>egress_selector.go:262 to egress_selector.go:300</span><span class="tag r">crypto</span></a></li><li><a href="#"><b>F7</b><span>config.go:611 to secure_serving.go:186</span><span class="tag r">file</span></a></li><li><a href="#"><b>F12</b><span>options/serving.go:240 to options/serving.go:377</span><span class="tag r">file</span></a></li></ol>
+      </div>
+      <section class="card canvas" aria-label="Flow F3">
+        <div class="cvh"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="13" cy="12" r="1.5"/><path d="M4.5 4H9c1.4 0 2 .8 2 2v2c0 1.200.6 2 2 2"/></svg><b>Flow F3</b><span class="tag r">crypto</span><span class="sp"></span><a class="btn sm" href="#">Zoom in</a><a class="btn sm" href="#">Zoom out</a><a class="btn sm" href="#">Fit</a></div>
+        <div class="cv"><div class="nd source"><div class="t"><i class="n source">1</i>Source<span>egress_selector.go:262</span></div><code>getTLSConfig(t *apiserver.TLSConfig)</code></div><div class="edge"></div><div class="nd step"><div class="t"><i class="n step">2</i>Step<span>egress_selector.go:281</span></div><code>tls.LoadX509KeyPair(clientCert, clientKey)</code></div><div class="edge"></div><div class="nd sink"><div class="t"><i class="n sink">3</i>Sink<span>egress_selector.go:300</span></div><code>&amp;tls.Config{Certificates: ..., RootCAs: certPool}</code></div></div>
+        <div class="cvf"><span><i class="sw" style="background:var(--src)"></i>Source</span><span><i class="sw" style="background:var(--mid)"></i>Step on the way</span><span><i class="sw" style="background:var(--sink)"></i>Sink</span><span><i class="sw" style="background:var(--ok)"></i>Sanitizer</span><span class="tag g">Guarded: unknown</span></div>
+      </section>
+    </div>
+      <p class="mocknote">Mockup. Example content; nothing here is wired up. <a href="../index.html">All seven screens</a></p>
+    </main>
+    <div class="dock" role="region" aria-label="Ask"><div class="dock-in">
+      <div class="dock-row"><span class="ctx"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5V3.5Z"/></svg>pkg/server</span><span class="field">Ask about this folder</span>
+        <span class="hint"><span class="dot" style="display:inline-block;margin-right:8px"></span>Local model, nothing leaves this machine</span>
+        <a class="btn pri" href="ask.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M3.500 7.500 8 3l4.500 4.500"/></svg>Ask</a></div>
+      <div class="sugg"><a href="ask.html">Which of these sinks can a request reach?</a><a href="ask.html">What does flow F3 pass through?</a></div>
+    </div></div>
+  </div>
+</div>
+</body>
+</html>
