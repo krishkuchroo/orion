@@ -39,7 +39,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["orion", "orion.graph", "orion.lm", "orion.runtime", "orion.ui", "orion.agent"]
+packages = ["orion", "orion.graph", "orion.lm", "orion.runtime", "orion.ui", "orion.agent", "orion.review"]
 
 [tool.setuptools.package-data]
 # Krish's Orion-LM system prompt ships with the package (format.system_message reads it).
@@ -48,6 +48,7 @@ packages = ["orion", "orion.graph", "orion.lm", "orion.runtime", "orion.ui", "or
 # The streaming build runs the Joern script; the UI chat reads its prompt.
 "orion.graph" = ["joern_scripts/*.sc"]
 "orion.ui" = ["chat_prompt.txt"]
+"orion.review" = ["explain_prompt.txt"]
 
 [tool.pytest.ini_options]
 # Scope bare `pytest` to Orion's own suite so it never recurses into the gitignored `fixtures/` scan
