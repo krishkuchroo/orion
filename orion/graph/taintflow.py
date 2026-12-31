@@ -37,10 +37,11 @@ that object (`path.exists()` on a `FilePath` built from input). `sanitized` is t
 that origin to that sink passes through a known sanitizer. Each TAINTS edge and flow keeps the lines the value
 was on between two calls (`via_lines`, `path_lines`): assignments are not calls, so they are not steps.
 
-One sink is not a call. In JavaScript, `obj[key] = value` with a tainted `key` can write to `__proto__`
-(prototype pollution), so the assignment itself ends a flow: `sink_category` "prototype_pollution",
-`sink_match` "key_write". Every computed key on the way to the write counts (`obj[a][b].c = v`); a literal key
-and a tainted value under a fixed key do not. Such a flow is `sanitized` when the function holding the write
+One sink is not a call. In JavaScript, a write two levels into an object under keys the caller chose can
+reach `__proto__` (prototype pollution): `obj[a][b] = v`, or `t = t[k]` in a loop and then `t[k] = v`, or a
+recursive merge (`_key_writes`). Such an assignment ends a flow when one of its keys is tainted:
+`sink_category` "prototype_pollution", `sink_match` "key_write". A single `obj[key] = v`, a literal key and a
+tainted value under a fixed key do not. Such a flow is `sanitized` when the function holding the write
 names `__proto__` anywhere: it checks its keys, though the layer cannot tell whether the check is complete.
 """
 from __future__ import annotations
@@ -125,25 +126,91 @@ def _locals(verts: dict, arg_children: dict) -> set[str]:
     return out
 
 
-def _key_writes(verts: dict, arg_children: dict) -> dict:
-    """key node -> the assignment that writes under it, for every computed key on the left of an assignment:
-    `obj[a][b].c = v` gives both `a` and `b`. A literal key is left out."""
+def _computed_index(vid, verts: dict, arg_children: dict) -> bool:
+    """Whether `vid` is `x[key]` with a key that is not a literal."""
+    v = verts.get(vid)
+    if v is None or v["label"] != "CALL" or _prop(v, "METHOD_FULL_NAME") != _INDEX:
+        return False
+    key = verts.get(arg_children.get(vid, {}).get(2))
+    return key is not None and key["label"] != "LITERAL"
+
+
+def _holds_computed_index(vid, verts: dict, arg_children: dict, depth: int = 6) -> bool:
+    """Whether the expression `vid` has an `x[key]` in it, not looking inside the arguments of a real call."""
+    v = verts.get(vid)
+    if v is None:
+        return False
+    if _computed_index(vid, verts, arg_children):
+        return True
+    if depth == 0 or (v["label"] == "CALL" and _is_real_call(v["label"], _prop(v, "METHOD_FULL_NAME"))):
+        return False
+    return any(_holds_computed_index(c, verts, arg_children, depth - 1) for c in arg_children.get(vid, {}).values())
+
+
+def _key_writes(verts: dict, arg_children: dict, own_name: str | None = None, params: frozenset = frozenset()) -> dict:
+    """key node -> the assignment that writes under it, for the writes that can reach a prototype.
+
+    `obj[key] = v` alone sets one property of `obj`. Prototype pollution needs a write one level further in,
+    under two keys the caller chose: `obj["__proto__"]["polluted"] = v`. So a write counts when
+
+      - its left side has two computed keys: `obj[a][b] = v`, `obj[a].x[b] = v`
+      - or the object written to was itself read under a computed key in this function: `t = t[k]` in a
+        loop, `x = obj[a]; x[b] = v`, or a function that returns `o[k]` (the callback of a `reduce`)
+      - or it is a parameter of a function that calls itself with `a[k]` (a recursive merge)
+
+    Every computed key of such a write is given; a literal key is not. `own_name` is the function's name and
+    `params` its parameter names."""
+    walking: set = set()            # variables that hold something read under a computed key
+    recursive = False
+    for vid, v in verts.items():
+        if v["label"] == "RETURN":
+            walking |= _index_bases(arg_children.get(vid, {}).get(1), verts, arg_children)
+        if v["label"] != "CALL":
+            continue
+        full = _prop(v, "METHOD_FULL_NAME")
+        if full == _ASSIGN:
+            target = verts.get(arg_children.get(vid, {}).get(1))
+            if (target is not None and target["label"] == "IDENTIFIER"
+                    and _holds_computed_index(arg_children.get(vid, {}).get(2), verts, arg_children)):
+                walking.add(_prop(target, "NAME"))
+        elif own_name and _prop(v, "NAME") == own_name and _is_real_call(v["label"], full):
+            recursive = recursive or any(_computed_index(a, verts, arg_children)
+                                         for i, a in arg_children.get(vid, {}).items() if i != 0)
     out: dict = {}
     for vid, v in verts.items():
         if v["label"] != "CALL" or _prop(v, "METHOD_FULL_NAME") != _ASSIGN:
             continue
-        cur, guard = arg_children.get(vid, {}).get(1), 0
+        keys, cur, guard = [], arg_children.get(vid, {}).get(1), 0
         while cur is not None and guard < 16:
             guard += 1
             c = verts.get(cur)
             if c is None or c["label"] != "CALL" or _prop(c, "METHOD_FULL_NAME") not in _ACCESS:
                 break
-            if _prop(c, "METHOD_FULL_NAME") == _INDEX:
-                key = arg_children.get(cur, {}).get(2)
-                if key in verts and verts[key]["label"] != "LITERAL":
-                    out.setdefault(key, vid)
+            if _computed_index(cur, verts, arg_children):
+                keys.append(arg_children[cur][2])
             cur = arg_children.get(cur, {}).get(1)
+        root = verts.get(cur)
+        name = _prop(root, "NAME") if root is not None and root["label"] == "IDENTIFIER" else None
+        if keys and (len(keys) >= 2 or name in walking or (recursive and name in params)):
+            for key in keys:
+                out.setdefault(key, vid)
     return out
+
+
+def _index_bases(vid, verts: dict, arg_children: dict, depth: int = 6) -> set:
+    """Names of the variables read under a computed key somewhere in the expression `vid`: `o` in `o[k] || x`."""
+    v = verts.get(vid)
+    if v is None or depth == 0:
+        return set()
+    found: set = set()
+    if _computed_index(vid, verts, arg_children):
+        base = verts.get(arg_children.get(vid, {}).get(1))
+        if base is not None and base["label"] == "IDENTIFIER":
+            found.add(_prop(base, "NAME"))
+    if not (v["label"] == "CALL" and _is_real_call(v["label"], _prop(v, "METHOD_FULL_NAME"))):
+        for c in arg_children.get(vid, {}).values():
+            found |= _index_bases(c, verts, arg_children, depth - 1)
+    return found
 
 
 def _written_key(n, key_of: dict, arg_parent: dict, real: set):
@@ -280,7 +347,8 @@ def segment_tables(mid, sub: dict, cross_rd: dict | None, closure_targets=()) ->
     cross_rd = cross_rd or {}
     real = {vid for vid, v in verts.items() if _is_real_call(v["label"], _prop(v, "METHOD_FULL_NAME"))}
     local = _locals(verts, arg_children)
-    key_of = _key_writes(verts, arg_children)
+    key_of = _key_writes(verts, arg_children, _prop(verts[mid], "NAME") if mid in verts else None,
+                         frozenset(_prop(verts[pid], "NAME") for pid in mparams.values()))
     home = _clean(_prop(verts[mid], "FILENAME")) if mid in verts else None
     field_of: dict = {}             # a `this.name` / `self.name` access -> name
     for vid, v in verts.items():

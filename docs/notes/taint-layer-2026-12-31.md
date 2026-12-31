@@ -69,11 +69,15 @@ A value that came into a function as an argument is not sent back to the functio
 
 ## Sinks that are not a named call
 
-- **A write under a key the caller chose** (JavaScript and TypeScript only): `obj[key] = value` with a tainted
-  `key` ends a flow as `prototype_pollution`, `sink_match` "key_write". Every computed key on the way counts
-  (`obj[a][b].c = v`). Joern draws no data-flow edge into the key of `obj[key]`, so the key is matched by the name
-  of a variable that holds the value anywhere in the function. The flow is `sanitized` when the function names
-  `__proto__`: it checks its keys, complete or not.
+- **A write two levels into an object, under keys the caller chose** (JavaScript and TypeScript only). It ends
+  a flow as `prototype_pollution`, `sink_match` "key_write", when one of its keys is tainted. `obj[key] = v` alone
+  sets one property and does not count: a prototype is reached one level further in. So the write must be
+  `obj[a][b] = v`, or into an object that was itself read under a computed key in the same function (`t = t[k]`
+  in a loop, the callback of a `reduce` that returns `o[k]`), or into a parameter of a function that calls itself
+  with `a[k]` (a recursive merge). Counting every `obj[key] = v` was tried first and listed up to 250 such
+  flows in one small library. Joern draws no data-flow edge into the key of `obj[key]`, so the key is matched by
+  the name of a variable that holds the value anywhere in the function. The flow is `sanitized` when the function
+  names `__proto__`: it checks its keys, complete or not.
 - **A typed object that is tainted itself:** a sink known by the type its method belongs to counts when the object
   is tainted, not only an argument (`root.child(value).exists()` on a `FilePath`). A sink known by its name still
   needs the value as an argument.

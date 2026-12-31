@@ -265,27 +265,30 @@ def _index(s, base, key):
     return s.call("<operator>.indexAccess", base, key)
 
 
-def test_a_tainted_key_of_a_property_write_is_reached():
-    """`obj[k] = v` with `k` from outside: the assignment is where the value lands."""
+def test_a_tainted_key_of_a_write_two_levels_in_is_reached():
+    """`obj[a][b] = v` with a key from outside can reach `__proto__`. `obj[k] = v` alone sets one property."""
     s = Seg()
-    k, v = s.param("k"), s.param("v", 2)
-    key, value = s.ident("k"), s.ident("v")
-    write = s.call("<operator>.assignment", _index(s, s.ident("obj"), key), value)
-    s.rd(k, key)
+    a, v = s.param("a"), s.param("v", 2)
+    ka, value = s.ident("a"), s.ident("v")
+    write = s.call("<operator>.assignment", _index(s, _index(s, s.ident("obj"), ka), s.ident("b")), value)
+    flat_key = s.ident("a")
+    flat = s.call("<operator>.assignment", _index(s, s.ident("obj"), flat_key), s.ident("v"))
+    s.rd(a, ka, flat_key)
     s.rd(v, value)
     t = s.tables()
-    assert t["direct"][k] == [(write, 2)] and t["key_writes"] == [write] and t["key_checked"] == []
-    assert v not in t["direct"]                         # a tainted value under a fixed key is not this sink
+    assert t["direct"][a] == [(write, 2)] and t["key_writes"] == [write] and t["key_checked"] == []
+    assert v not in t["direct"] and flat not in t["key_writes"]     # a tainted value under a key is not this sink
 
 
 def test_every_key_on_the_way_to_the_write_counts_and_a_literal_key_does_not():
-    """`obj[a][b].c = v`: either key can name `__proto__`. `obj["x"] = v` has no key to choose."""
+    """`obj[a][b].c = v`: either key can name `__proto__`. `obj[a]["x"] = v` has one key to choose."""
     s = Seg()
     a, b = s.param("a"), s.param("b", 2)
     ka, kb = s.ident("a"), s.ident("b")
     inner = _index(s, _index(s, s.ident("obj"), ka), kb)
     write = s.call("<operator>.assignment", s.access(inner, "c"), s.ident("v"))
-    fixed = s.call("<operator>.assignment", _index(s, s.ident("obj"), s.node("LITERAL", CODE='"x"')), s.ident("v"))
+    fixed = s.call("<operator>.assignment",
+                   _index(s, _index(s, s.ident("obj"), s.ident("a")), s.node("LITERAL", CODE='"x"')), s.ident("v"))
     s.rd(a, ka)
     s.rd(b, kb)
     t = s.tables()
@@ -293,19 +296,39 @@ def test_every_key_on_the_way_to_the_write_counts_and_a_literal_key_does_not():
     assert fixed not in t["key_writes"]
 
 
-def test_a_key_is_matched_by_the_name_of_a_variable_that_holds_the_value():
-    """Joern draws no REACHING_DEF edge into the key of `obj[key]`: `k = keys[i]; t[k] = v` is found because
-    the value was put in a variable called `k`."""
+def test_a_write_into_an_object_that_was_read_under_a_key_counts():
+    """`t = t[k]` in a loop, then `t[k] = v`: the walk goes one level in each time round."""
     s = Seg()
     keys = s.param("keys")
     read = _index(s, s.ident("keys"), s.ident("i"))
     k = s.ident("k")
     s.call("<operator>.assignment", k, read)
+    s.call("<operator>.assignment", s.ident("t"), _index(s, s.ident("t"), s.ident("k")))      # t = t[k]
     write = s.call("<operator>.assignment", _index(s, s.ident("t"), s.ident("k")), s.ident("v"))
-    other = s.call("<operator>.assignment", _index(s, s.ident("t"), s.ident("j")), s.ident("v"))
+    other = s.call("<operator>.assignment", _index(s, s.ident("u"), s.ident("k")), s.ident("v"))
     s.rd(keys, read, k)
     t = s.tables()
-    assert t["direct"][keys] == [(write, 2)] and sorted(t["key_writes"]) == sorted([write, other])
+    # Joern draws no REACHING_DEF edge into the key of `t[k]`: it is found by the variable's name.
+    assert t["direct"][keys] == [(write, 2)] and t["key_writes"] == [write] and other not in t["key_writes"]
+
+
+def test_a_recursive_merge_and_a_reduce_callback_walk_into_the_object():
+    s = Seg()
+    next(v for v in s.vertices if v["id"] == s.method)["properties"]["NAME"] = "merge"
+    a, k = s.param("a"), s.param("k", 2)
+    write = s.call("<operator>.assignment", _index(s, s.ident("a"), s.ident("k")), s.ident("v"))
+    s.call("merge", _index(s, s.ident("a"), s.ident("k")), s.ident("b"))                       # merge(a[k], b)
+    local = s.call("<operator>.assignment", _index(s, s.ident("tmp"), s.ident("k")), s.ident("v"))
+    assert s.tables()["key_writes"] == [write] and local not in s.tables()["key_writes"]
+
+    r = Seg()                                                   # (o, k) => o[k] || (o[k] = {})
+    r.param("o")
+    kept = r.call("<operator>.assignment", _index(r, r.ident("o"), r.ident("k")), r.ident("fresh"))
+    out = r.node("RETURN", CODE="return o[k]")
+    back = _index(r, r.ident("o"), r.ident("k"))
+    next(v for v in r.vertices if v["id"] == back)["properties"]["ARGUMENT_INDEX"] = 1
+    r.edge("ARGUMENT", out, back)
+    assert r.tables()["key_writes"] == [kept]
 
 
 def test_the_lines_between_an_entry_and_what_it_reaches_are_kept():
@@ -350,7 +373,7 @@ def test_a_function_that_names_proto_has_checked_its_key_writes():
     s = Seg()
     k = s.param("k")
     key = s.ident("k")
-    write = s.call("<operator>.assignment", _index(s, s.ident("obj"), key), s.ident("v"))
+    write = s.call("<operator>.assignment", _index(s, _index(s, s.ident("obj"), key), s.ident("j")), s.ident("v"))
     s.call("<operator>.equals", s.ident("k"), s.node("LITERAL", CODE="'__proto__'"))
     s.rd(k, key)
     assert s.tables()["key_checked"] == [write]
