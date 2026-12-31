@@ -1,90 +1,90 @@
 {
-  "measured_on": "2026-12-30",
-  "orion_commit": "54b2977a6a70b10cacda20686b52122b62e0fc6d",
+  "measured_on": "2026-12-31",
+  "orion_commit": "8332d1f9412cd8388ad1e6a7bc1f6d815e85e776",
   "cases": {
     "js/direct": {
-      "passed": false,
-      "passed_either_start": false,
+      "passed": true,
+      "passed_either_start": true,
       "expectations": {
         "source at line 8": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         },
         "sql sink at line 10": {
           "held": true,
           "verdict": "right"
         },
         "flow from line 8 to line 10": {
-          "held": false,
-          "verdict": "missing"
+          "held": true,
+          "verdict": "right"
         }
       }
     },
     "js/through_helper": {
-      "passed": false,
-      "passed_either_start": false,
+      "passed": true,
+      "passed_either_start": true,
       "expectations": {
         "source at line 12": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         },
         "code_exec sink at line 8": {
           "held": true,
           "verdict": "right"
         },
         "flow from line 12 to line 8": {
-          "held": false,
-          "verdict": "other_source_line"
+          "held": true,
+          "verdict": "right"
         }
       }
     },
     "js/through_callback": {
-      "passed": false,
+      "passed": true,
       "passed_either_start": true,
       "expectations": {
         "source at line 8": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         },
         "redirect sink at line 12": {
           "held": true,
           "verdict": "right"
         },
         "flow from line 8 to line 12": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         }
       }
     },
     "js/sanitized": {
-      "passed": false,
-      "passed_either_start": false,
+      "passed": true,
+      "passed_either_start": true,
       "expectations": {
         "source at line 8": {
-          "held": false,
-          "verdict": "other_source_line"
+          "held": true,
+          "verdict": "right"
         },
         "sql sink at line 9": {
           "held": true,
           "verdict": "right"
         },
         "flow from line 8 to line 9": {
-          "held": false,
-          "verdict": "missing"
+          "held": true,
+          "verdict": "right"
         },
         "sanitized true on that flow": {
-          "held": false,
-          "verdict": "not_measured"
+          "held": true,
+          "verdict": "right"
         }
       }
     },
     "js/constant_input": {
-      "passed": false,
+      "passed": true,
       "passed_either_start": true,
       "expectations": {
         "source at line 9": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         },
         "sql sink at line 10": {
           "held": true,
@@ -117,92 +117,92 @@
       }
     },
     "python/direct": {
-      "passed": false,
-      "passed_either_start": false,
+      "passed": true,
+      "passed_either_start": true,
       "expectations": {
         "source at line 10": {
-          "held": false,
-          "verdict": "missing"
+          "held": true,
+          "verdict": "right"
         },
         "sql sink at line 13": {
-          "held": false,
-          "verdict": "wrong_category"
+          "held": true,
+          "verdict": "right"
         },
         "flow from line 10 to line 13": {
-          "held": false,
-          "verdict": "missing"
+          "held": true,
+          "verdict": "right"
         }
       }
     },
     "python/through_helper": {
-      "passed": false,
-      "passed_either_start": false,
+      "passed": true,
+      "passed_either_start": true,
       "expectations": {
         "source at line 15": {
-          "held": false,
-          "verdict": "other_source_line"
+          "held": true,
+          "verdict": "right"
         },
         "code_exec sink at line 9": {
-          "held": false,
-          "verdict": "wrong_category"
+          "held": true,
+          "verdict": "right"
         },
         "flow from line 15 to line 9": {
-          "held": false,
-          "verdict": "missing"
+          "held": true,
+          "verdict": "right"
         }
       }
     },
     "python/through_callback": {
-      "passed": false,
-      "passed_either_start": false,
+      "passed": true,
+      "passed_either_start": true,
       "expectations": {
         "source at line 18": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         },
         "sql sink at line 21": {
-          "held": false,
-          "verdict": "wrong_category"
+          "held": true,
+          "verdict": "right"
         },
         "flow from line 18 to line 21": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         }
       }
     },
     "python/sanitized": {
-      "passed": false,
-      "passed_either_start": false,
+      "passed": true,
+      "passed_either_start": true,
       "expectations": {
         "source at line 11": {
-          "held": false,
-          "verdict": "missing"
+          "held": true,
+          "verdict": "right"
         },
         "code_exec sink at line 12": {
           "held": true,
           "verdict": "right"
         },
         "flow from line 11 to line 12": {
-          "held": false,
-          "verdict": "missing"
+          "held": true,
+          "verdict": "right"
         },
         "sanitized true on that flow": {
-          "held": false,
-          "verdict": "not_measured"
+          "held": true,
+          "verdict": "right"
         }
       }
     },
     "python/constant_input": {
-      "passed": false,
-      "passed_either_start": false,
+      "passed": true,
+      "passed_either_start": true,
       "expectations": {
         "source at line 11": {
-          "held": false,
-          "verdict": "missing"
+          "held": true,
+          "verdict": "right"
         },
         "sql sink at line 13": {
-          "held": false,
-          "verdict": "wrong_category"
+          "held": true,
+          "verdict": "right"
         },
         "no_flow from line 11 to line 13": {
           "held": true,
@@ -231,96 +231,96 @@
       }
     },
     "java/direct": {
-      "passed": false,
+      "passed": true,
       "passed_either_start": true,
       "expectations": {
         "source at line 19": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         },
         "sql sink at line 21": {
           "held": true,
           "verdict": "right"
         },
         "flow from line 19 to line 21": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         }
       }
     },
     "java/through_helper": {
-      "passed": false,
-      "passed_either_start": false,
+      "passed": true,
+      "passed_either_start": true,
       "expectations": {
         "source at line 13": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         },
         "code_exec sink at line 19": {
           "held": true,
           "verdict": "right"
         },
         "flow from line 13 to line 19": {
-          "held": false,
-          "verdict": "other_source_line"
+          "held": true,
+          "verdict": "right"
         }
       }
     },
     "java/through_callback": {
-      "passed": false,
+      "passed": true,
       "passed_either_start": true,
       "expectations": {
         "source at line 20": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         },
         "sql sink at line 23": {
           "held": true,
           "verdict": "right"
         },
         "flow from line 20 to line 23": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         }
       }
     },
     "java/sanitized": {
-      "passed": false,
-      "passed_either_start": false,
+      "passed": true,
+      "passed_either_start": true,
       "expectations": {
         "source at line 19": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         },
         "sql sink at line 21": {
           "held": true,
           "verdict": "right"
         },
         "flow from line 19 to line 21": {
-          "held": false,
-          "verdict": "other_source_line"
+          "held": true,
+          "verdict": "right"
         },
         "sanitized true on that flow": {
-          "held": false,
-          "verdict": "wrong"
+          "held": true,
+          "verdict": "right"
         }
       }
     },
     "java/constant_input": {
-      "passed": false,
-      "passed_either_start": false,
+      "passed": true,
+      "passed_either_start": true,
       "expectations": {
         "source at line 22": {
-          "held": false,
-          "verdict": "right_first_call"
+          "held": true,
+          "verdict": "right"
         },
         "sql sink at line 23": {
           "held": true,
           "verdict": "right"
         },
         "no_flow from line 22 to line 23": {
-          "held": false,
-          "verdict": "false_flow"
+          "held": true,
+          "verdict": "right"
         }
       }
     },

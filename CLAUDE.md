@@ -47,6 +47,16 @@ Spec: `docs/superpowers/specs/2026-12-30-new-day-design.md`. Plans:
   `code_block`); API keys come from the environment only and are never logged or written to a run
   folder; macOS and Linux only.
 
+**Taint layer (2026-12-31, `orion/graph/taintflow.py`).** A second set of flows beside the frozen ones, written by
+the overlay of every streaming build: `reads_input` on the calls and parameters where input enters, `TAINTS` edges
+and `TaintFlow` nodes, and `taint_layer` on the Repo node. The agent's `flows` and `flow` tools read it when a scan
+has it, else CandidateFlow. It never changes FLOWS_TO, CandidateFlow, `rank` or `get_schema`. What it does and what
+it still misses: `docs/notes/taint-layer-2026-12-31.md`. Measure the graph on real CVE fixes with
+`python -m bench.cvegraph.run` (dev pairs only; `bench/cvegraph/README.md`). The scratch Neo4j has 1.2 GB and dies
+on long runs of builds: restart it between batches. The quick proof that the frozen graph did not move (47 s,
+Joern and Neo4j): `pytest tests/test_graph_snapshot.py tests/test_schema_contract.py
+"tests/test_stream_build.py::test_stream_flows_parity" "tests/test_stream_build.py::test_stream_flows_parity_pygoat"`.
+
 **PR review (plan 4, branch `new-day-review`).** `orion review --base REF --head REF` builds both commits in
 temporary worktrees and compares the overlays (`orion/review/`); exit 0 / 3 (`--fail-on` kind found) / 1 (build
 or tool failure, no report written) / 2 (usage). `orion scan --incremental` and the review can parse only changed

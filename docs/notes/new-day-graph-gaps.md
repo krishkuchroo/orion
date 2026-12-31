@@ -8,6 +8,10 @@ reading the code; anything that was not is marked "not confirmed".
 - **overlay only**: call roles, routes, guards or counts change; FLOWS_TO and the CandidateFlow set do not
 - **flows**: FLOWS_TO or the CandidateFlow set changes
 
+**2026-12-31:** the taint layer (`orion/graph/taintflow.py`, `docs/notes/taint-layer-2026-12-31.md`) answers gaps
+1 to 8 for the agent's tools, beside the frozen flows: the flow benchmark went from 5 to 20 of 21. FLOWS_TO and
+CandidateFlow are unchanged, so every gap below still stands for the lm and Claude engines.
+
 | # | gap | fix changes |
 |---|---|---|
 | 1 | A source is marked at the call that takes the input | open question |

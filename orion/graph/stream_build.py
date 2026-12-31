@@ -18,6 +18,7 @@ from typing import Optional
 from .joern_adapter import _joern_bin, _jvm_flags, _ensure_greadlink, project_graphson
 from . import joern_adapter as J    # Task 7 reuses the split entry-point test (_entry_method_ids_from)
 from . import taint_summary as T   # pass 2 threads summaries through this (T.build_summary / T.stitch)
+from . import taintflow            # the add-only taint layer: reads the summaries, changes none of them
 
 _SCRIPT = Path(__file__).parent / "joern_scripts" / "emit_segments.sc"
 
@@ -232,7 +233,7 @@ def _read_tables(work) -> tuple:
 
 def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
                    resume: bool = False, simulate_crash_after: Optional[int] = None,
-                   mem_stats_path: Optional[str] = None) -> dict:
+                   mem_stats_path: Optional[str] = None, taint_out: Optional[dict] = None) -> dict:
     """Assemble the SAME `{"nodes","edges","entry_methods","callback_sites","method_annotations"}`
     envelope `project_graphson` returns for the whole graph, but from the per-function stream. Two
     passes over `segments.jsonl`:
@@ -255,7 +256,11 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
     normalized node/edge batch), `driver_mb` (a fixed Neo4j-driver estimate) -- so the O(repo) terms
     are MEASURED, not assumed. All four are rough-but-honest `_approx_bytes` proxies. When it is None
     (the production default and what every existing test exercises) NO measurement runs and behavior
-    is byte-for-byte unchanged."""
+    is byte-for-byte unchanged.
+
+    `taint_out`, when given, receives `{"tables": {...}}`: where input is read and which calls a value reaches
+    (graph/taintflow.py), for the overlay's taint layer. It is computed from the same segments and never
+    touches the envelope or the summaries; None computes nothing."""
     work = Path(work); work.mkdir(parents=True, exist_ok=True)
     out = work / "segments.jsonl"
     if not (resume and out.exists()):
@@ -358,15 +363,27 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
 
     # ---- PASS 2: build_summary per segment WITH the closure seam + entry_taint ----
     summaries: dict = {}
+    taint_parts: list = []
     for i, seg in _iter_segments(str(out), 1):
         mid = seg["method_id"]
-        summaries[mid] = T.build_summary(mid, _seg_to_graphson(seg), src_names, entry_taint,
-                                         cross_rd=_seg_cross_rd(seg),
+        sub, cross = _seg_to_graphson(seg), _seg_cross_rd(seg)
+        summaries[mid] = T.build_summary(mid, sub, src_names, entry_taint,
+                                         cross_rd=cross,
                                          closure_targets=seg["closure_targets"])
         summaries[mid].callee_edges = callee_edges     # _callee_map reads this off any summary
+        if taint_out is not None:
+            taint_parts.append(taintflow.segment_tables(mid, sub, cross, seg["closure_targets"]))
     flows = T.stitch(summaries, dict(callgraph),
                      request_source_names=src_names, entrypoint_method_ids=entry_taint)
     edges.extend(flows)
+    if taint_out is not None:
+        # Constructors nothing in the repo calls: the entry test above leaves out every name that starts with
+        # "<", so `new Client(url)` from outside the repo would have no input at all.
+        roots = {method_fullname[vid] for vid, v in method_vertices.items()
+                 if J._prop(v, "NAME") == "<init>" and not bool(J._prop(v, "IS_EXTERNAL"))
+                 and J._clean(J._prop(v, "FILENAME")) is not None and vid in has_param and vid not in called
+                 and method_fullname.get(vid) is not None}
+        taint_out["tables"] = taintflow.merge_tables(taint_parts, callee_edges, roots)
 
     # ---- Task 10: measured peak-RSS breakdown (delta consumer F5), written iff a hook path is given ----
     # The batch (nodes+edges) is now at its resident PEAK -- fully assembled, still held before the

@@ -65,9 +65,9 @@ def test_schema_hides_the_overlay():
 
 
 def test_overlay_names():
-    assert overlay_store.OVERLAY_LABELS == ("Guard", "Repo", "Folder", "Finding", "Route")
+    assert overlay_store.OVERLAY_LABELS == ("Guard", "Repo", "Folder", "Finding", "Route", "TaintFlow")
     assert overlay_store.OVERLAY_RELS == ("HAS_PARAM", "HAS_TEXT", "GUARDS", "STARTS_AT", "ENDS_AT", "STEP",
-                                          "CONTAINS", "ABOUT", "AT", "HANDLED_BY")
+                                          "CONTAINS", "ABOUT", "AT", "HANDLED_BY", "TAINTS")
     assert overlay_store.OVERLAY_KEYS == {label: ("scan_id", "uid") for label in overlay_store.OVERLAY_LABELS}
 
 

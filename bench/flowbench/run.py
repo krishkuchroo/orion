@@ -61,8 +61,18 @@ def read_graph(ctx: tools.ToolContext, functions: list[str]) -> dict:
             path = path and path.removeprefix(root)
         return path
 
-    sources = _cypher(ctx, "MATCH (c:CpgCall {scan_id:$scan_id}) WHERE c.is_source RETURN DISTINCT "
-                           "c.file_path AS file, c.line AS line, c.code AS code ORDER BY file, line, code")
+    # With the taint layer a source is where input is read (`reads_input`, on a call or a parameter); without it,
+    # the call the old flows start at (`is_source`).
+    layer = _cypher(ctx, "MATCH (r:Repo {scan_id:$scan_id}) RETURN coalesce(r.taint_layer, false) AS taint")
+    if layer and layer[0]["taint"]:
+        sources = _cypher(ctx, "MATCH (c:CpgCall {scan_id:$scan_id}) WHERE c.reads_input RETURN DISTINCT "
+                               "c.file_path AS file, c.line AS line, c.code AS code ORDER BY file, line, code")
+        sources += _cypher(ctx, "MATCH (m:CpgMethod {scan_id:$scan_id})-[:HAS_PARAM]->(p:CpgParameter {scan_id:$scan_id}) "
+                                "WHERE p.reads_input RETURN DISTINCT m.file_path AS file, p.line AS line, "
+                                "p.name AS code ORDER BY file, line, code")
+    else:
+        sources = _cypher(ctx, "MATCH (c:CpgCall {scan_id:$scan_id}) WHERE c.is_source RETURN DISTINCT "
+                               "c.file_path AS file, c.line AS line, c.code AS code ORDER BY file, line, code")
     return {
         "sources": [{**r, "file": rel(r["file"])} for r in sources],
         "sinks": [{"file": rel(r["file"]), "line": r["line"], "category": r["category"], "match": r["match"],

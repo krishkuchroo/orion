@@ -24,7 +24,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
-from . import pathfind
+from . import pathfind, taintflow
 from .joern_adapter import call_uid, param_uid
 from .profiles import (
     GUARD_DEMANDS, GUARD_DOUBTS, GUARD_GLUE, GUARD_OPTIONAL_ARGS, GUARD_QUALIFIERS, GUARD_WEAK, GuardPack,
@@ -41,6 +41,7 @@ class OverlayPlan:
     entry_props: list[dict] = field(default_factory=list)
     flow_props: list[dict] = field(default_factory=list)
     flows_to_props: list[dict] = field(default_factory=list)
+    param_props: list[dict] = field(default_factory=list)
     nodes: list[tuple[str, dict]] = field(default_factory=list)
     edges: list[tuple[str, str, dict, str, dict, dict]] = field(default_factory=list)
 
@@ -58,15 +59,35 @@ def _names_call(hint: str, name: str, code: str) -> bool:
     return hint.rstrip("(").rsplit(".", 1)[-1] == name and ("." not in hint or hint in code)
 
 
-def classify_sink(name: str, code: str, hints: dict[str, tuple[str, ...]]) -> tuple[str, str] | None:
+def _declaring_type(full_name: str) -> str:
+    """The simple name of the type a call's method belongs to, from Joern's full name:
+    `javax.xml.parsers.DocumentBuilder.parse:org.w3c.dom.Document(java.io.InputStream)` -> "DocumentBuilder",
+    `java.io.File.<init>:void(java.lang.String)` -> "File". "" when the name has no such shape."""
+    head = full_name.split(":", 1)[0]
+    parts = head.split(".")
+    return parts[-2] if len(parts) >= 2 and parts[-2][:1].isupper() else ""
+
+
+def _names_type(hint: str, full_name: str) -> bool:
+    """True when `hint` is the type the call's method belongs to: `new FileInputStream(p)` and
+    `builder.parse(xml)` on a DocumentBuilder are named by their type, not by the method's own name."""
+    last = hint.rstrip("(").rsplit(".", 1)[-1]
+    return bool(last) and last[:1].isupper() and last == _declaring_type(full_name)
+
+
+def classify_sink(name: str, code: str, hints: dict[str, tuple[str, ...]],
+                  full_name: str = "") -> tuple[str, str] | None:
     """(category, "name" | "text") for a call that looks like a sink, else None. "name" means the call
-    itself is named by a hint; "text" is pathfind's generous substring match. The most severe category
-    wins, and "name" wins a tie."""
-    text = pathfind._classify_sink({"name": name, "code": code}, SimpleNamespace(sink_hints=hints))
-    named = max((c for c, hs in hints.items() if any(_names_call(h, name, code) for h in hs)),
+    itself is named by a hint, or the type its method belongs to is (`full_name` is Joern's full name of the
+    method); "text" is pathfind's generous substring match. A call a hint names is that
+    kind of sink, whatever else its text holds: `db.execute(sql)` is "sql", though "exec" is in "execute".
+    Among several names, and among text matches, the most severe category wins."""
+    named = max((c for c, hs in hints.items()
+                 if any(_names_call(h, name, code) or _names_type(h, full_name) for h in hs)),
                 key=pathfind._severity, default=None)
-    if named is not None and (text is None or pathfind._severity(named) >= pathfind._severity(text)):
+    if named is not None:
         return named, "name"
+    text = pathfind._classify_sink({"name": name, "code": code}, SimpleNamespace(sink_hints=hints))
     return None if text is None else (text, "text")
 
 
@@ -76,10 +97,12 @@ def _call_props(calls: dict[str, dict], batch: Batch, vocab: RoleVocab) -> list[
     rows = []
     for uid in sorted(calls):
         name, code = calls[uid].get("name") or "", calls[uid].get("code") or ""
-        category, match = classify_sink(name, code, vocab.sink_hints) or (None, None)
-        rows.append({"uid": uid, "is_source": uid in sources, "sink_category": category,
+        full = calls[uid].get("method_full_name") or ""
+        category, match = classify_sink(name, code, vocab.sink_hints, full) or (None, None)
+        rows.append({"uid": uid, "is_source": uid in sources, "reads_input": False, "sink_category": category,
                      "sink_match": match,
-                     "is_sanitizer": any(_names_call(h, name, code) for h in vocab.sanitizer_hints)})
+                     "is_sanitizer": any(_names_call(h, name, code) or _names_type(h, full)
+                                         for h in vocab.sanitizer_hints)})
     return rows
 
 
@@ -1089,9 +1112,48 @@ def _method_props(methods: dict[str, dict], envelope: dict, by_method: dict[str,
 
 
 # ─────────────────────────────── the plan ───────────────────────────────
+def _taint_layer(out: Batch, batch: Batch, envelope: dict, tables: dict, uid_of: dict, calls: dict,
+                 methods: dict, call_props: list[dict], entry_uid: dict[str, str], entry_props: list[dict],
+                 registrations: list[_Registration]) -> list[dict]:
+    """Emit the taint layer (graph/taintflow.py) into `out`, set `reads_input` on the call rows, and return
+    the CpgParameter rows."""
+    by_uid = {row["uid"]: row for row in entry_props}
+    states: dict[str, list[str]] = {}
+    for r in registrations:
+        if r.handler is not None:
+            states.setdefault(r.handler, []).append(r.guarded)
+    guard_of = {full: by_uid[uid].get("guarded") or "unknown" for full, uid in entry_uid.items()}
+    guard_of.update({full: combine_guarded(found) for full, found in states.items()})
+    method_of_call = {}
+    for rtype, _, fk, _, tk, _ in batch.edges:
+        if rtype == "CONTAINS_CALL":
+            method_of_call.setdefault(tk["uid"], fk["full_name"])
+    layer = taintflow.plan(
+        batch.scan_id, tables, envelope=envelope, uid_of=uid_of, param_uid=param_uid, calls=calls,
+        call_rows=call_props, methods=methods, method_of_call=method_of_call,
+        source_methods=set(entry_uid) | set(states), guard_of=guard_of)
+    for row in call_props:
+        row["reads_input"] = row["uid"] in layer["reads"]
+    have_params = {p["uid"] for label, p in batch.nodes if label == "CpgParameter"}
+    for from_label, src, dst, props in layer["taints"]:
+        if from_label == "CpgCall" or src in have_params:
+            out.emit_edge("TAINTS", from_label, {"uid": src}, "CpgCall", {"uid": dst}, props)
+    for flow in layer["flows"]:
+        out.emit_node("TaintFlow", flow)
+    for rtype, flow_uid, to_label, to_uid, props in layer["edges"]:
+        if to_label == "CpgCall" or to_uid in have_params:
+            out.emit_edge(rtype, "TaintFlow", {"uid": flow_uid}, to_label, {"uid": to_uid}, props)
+    return [row for row in layer["params"] if row["uid"] in have_params]
+
+
 def build_plan(batch: Batch, envelope: dict, profile: Profile, repo_path: str) -> OverlayPlan:
     """The overlay for one scan. Pure over its inputs apart from reading the repo's framework markers;
-    `batch` and `envelope` are only read. Every list is in a stable order."""
+    `batch` and `envelope` are only read. Every list is in a stable order.
+
+    `envelope["taint_tables"]` (the streaming build's `taint_out["tables"]`, put there by `graph_build`) adds
+    the taint layer: `reads_input`, TAINTS edges and TaintFlow nodes, and `taint_layer` on the Repo node.
+    Without it, as in a legacy `--no-stream` build, the scan has none."""
+    taint_tables = envelope.get("taint_tables")
     vocab = role_vocab(profile, repo_path)
     calls: dict[str, dict] = {}
     methods: dict[str, dict] = {}
@@ -1125,6 +1187,13 @@ def build_plan(batch: Batch, envelope: dict, profile: Profile, repo_path: str) -
     by_method, by_file = _tally(batch, calls, methods, call_props, entry_uid, entry_props, flows,
                                 registrations)
     file_props = _emit_zoom(out, batch, by_file, repo_path)
+    param_props: list[dict] = []
+    if taint_tables is not None:
+        param_props = _taint_layer(out, batch, envelope, taint_tables, uid_of, calls, methods, call_props,
+                                   entry_uid, entry_props, registrations)
+        for label, props in out.nodes:
+            if label == "Repo":
+                props["taint_layer"] = True
     return OverlayPlan(
         scan_id=batch.scan_id,
         method_props=_method_props(methods, envelope, by_method, reader.aliases()),
@@ -1133,6 +1202,7 @@ def build_plan(batch: Batch, envelope: dict, profile: Profile, repo_path: str) -
         entry_props=entry_props,
         flow_props=flow_props,
         flows_to_props=_flows_to_props(uid_of, envelope),
+        param_props=param_props,
         nodes=out.nodes,
         edges=out.edges,
     )

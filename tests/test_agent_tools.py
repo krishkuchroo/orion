@@ -426,3 +426,40 @@ def test_run_cypher_and_read_code_delegate(repo, monkeypatch):
     assert out == {"rows": rows[:15], "row_count": 15, "truncated": True}
     assert tools.call(ctx(db, repo), "read_code", ARGS["read_code"]) == lm_tools.read_code(str(repo), "a.js", 1, 2)
     assert "unscoped" in tools.call(ctx(db), "run_cypher", {"query": "MATCH (c:CpgCall) RETURN c.uid"})["error"]
+
+
+# ─────────────────────────────── the taint layer ───────────────────────────────
+TAINT = ("taint_layer", [{"taint": True}])
+
+
+def test_flow_tools_read_the_taint_layer_when_the_scan_has_one():
+    db = full_db()
+    tools.call(ctx(db), "flows", {})
+    assert any("(f:CandidateFlow " in q for q in db.queries) and not any("TaintFlow" in q for q in db.queries)
+
+    flow = {**FLOW, "source_kind": "request", "source_code": "req.query.id"}
+    db = FakeDb(TAINT, ("f.rank AS rank", [flow]),
+                ("s.i AS i", [{"i": 0, "uid": "u0", "file": "a.js", "function": "f", "line": 1, "code": "req.query.id",
+                               "is_sanitizer": False},
+                              {"i": 1, "uid": "u2", "file": "b.js", "function": "g", "line": 9, "code": "db.q(x)",
+                               "is_sanitizer": False}]))
+    out = tools.call(ctx(db), "flows", {"category": "sql"})
+    assert out["rows"][0]["source"] == {"file": "a.js", "line": 1, "code": "req.query.id"}
+    out = tools.call(ctx(db), "flow", {"flow_id": "F0"})
+    assert [s["role"] for s in out["steps"]] == ["source", "sink"]
+    flows = [q for q in db.queries if "f.rank AS rank" in q or "s.i AS i" in q]
+    assert flows and all("(f:TaintFlow " in q and "CandidateFlow" not in q for q in flows)
+
+
+def test_a_flow_from_a_parameter_starts_in_the_parameters_function():
+    flow = {**FLOW, "source_kind": "param", "source_code": "id", "source_uid": "p0"}
+    db = FakeDb(TAINT, ("f.rank AS rank", [flow]), ("f.source_function AS function", [{"function": "a.js::handler"}]),
+                ("s.i AS i", [{"i": 0, "uid": "u1", "file": "a.js", "function": "a.js::helper", "line": 4,
+                               "code": "clean(id)", "is_sanitizer": True},
+                              {"i": 1, "uid": "u2", "file": "b.js", "function": "g", "line": 9, "code": "db.q(x)",
+                               "is_sanitizer": False}]))
+    out = tools.call(ctx(db), "flow", {"flow_id": "F0"})
+    assert [s["role"] for s in out["steps"]] == ["sanitizer", "sink"]       # the parameter is the source, not step 0
+    assert out["source"]["code"] == "id"
+    entry = [q for q in db.queries if "r.route AS route" in q or "e.route AS route" in q]
+    assert entry and all("a.js::handler" in q and "a.js::helper" not in q for q in entry)

@@ -7,7 +7,12 @@ from orion.graph import profiles
 def test_role_vocab_is_wider_than_the_profile(tmp_path):
     v = profiles.role_vocab(profiles.EXPRESS, tmp_path)
     assert {"code_exec", "nosql", "sql", "path", "ssrf", "deserialize"} <= set(v.sink_hints)
-    assert v.sink_hints["code_exec"] == profiles.EXPRESS.sink_hints["code_exec"]   # profile wins a clash
+    own = profiles.EXPRESS.sink_hints["code_exec"]
+    assert v.sink_hints["code_exec"][:len(own)] == own       # the profile's hints first, then the command calls
+    assert {"system", "subprocess.run", "os.popen"} <= set(v.sink_hints["code_exec"])
+    assert v.sink_hints["nosql"] == profiles.EXPRESS.sink_hints["nosql"]           # elsewhere the profile wins
+    assert {"readFile", "File", "send_file"} <= set(v.sink_hints["path"])          # LM hints, then the role's own
+    assert profiles.LM_SINK_HINTS["path"] == v.sink_hints["path"][:len(profiles.LM_SINK_HINTS["path"])]
     assert "encodeURIComponent" in v.sanitizer_hints
     assert v.packs == ()
 

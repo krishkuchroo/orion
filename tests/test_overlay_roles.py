@@ -136,13 +136,31 @@ def test_name_match_uses_the_last_segment_without_its_paren():
     assert overlay.classify_sink("open", "open(p)", hints) == ("path", "name")
 
 
-def test_highest_severity_wins_and_a_tie_goes_to_name():
-    # A more severe text match beats a less severe name match.
+def test_a_name_match_beats_any_text_match():
+    # The call is `log`; the `eval` inside it is a call of its own, with its own role.
     hints = {"log": ("log",), "code_exec": ("eval",)}
-    assert overlay.classify_sink("log", "log(eval(x))", hints) == ("code_exec", "text")
-    # sql and nosql are equally severe: the name match wins although the text match is listed first.
+    assert overlay.classify_sink("log", "log(eval(x))", hints) == ("log", "name")
+    # `execute` is an SQL call, though "exec" is in its name (gap 7).
+    hints = {"code_exec": ("exec",), "sql": ("execute",)}
+    assert overlay.classify_sink("execute", "db.execute(q)", hints) == ("sql", "name")
     hints = {"sql": ("query",), "nosql": ("find",)}
     assert overlay.classify_sink("find", "find(query)", hints) == ("nosql", "name")
+    # Among several names the most severe kind wins.
+    hints = {"log": ("run",), "code_exec": ("run",)}
+    assert overlay.classify_sink("run", "run(x)", hints) == ("code_exec", "name")
+
+
+def test_a_capitalised_hint_names_the_type_the_method_belongs_to():
+    hints = {"xxe": ("DocumentBuilder",), "path": ("FileInputStream", "open(")}
+    parse = "javax.xml.parsers.DocumentBuilder.parse:org.w3c.dom.Document(java.io.InputStream)"
+    assert overlay.classify_sink("parse", "builder.parse(in)", hints, parse) == ("xxe", "name")
+    init = "java.io.FileInputStream.<init>:void(java.lang.String)"
+    assert overlay.classify_sink("<init>", "new FileInputStream(p)", hints, init) == ("path", "name")
+    # The factory is another type, and a lower-case hint never names a type.
+    factory = "javax.xml.parsers.DocumentBuilderFactory.newInstance:javax.xml.parsers.DocumentBuilderFactory()"
+    assert overlay.classify_sink("newInstance", "DocumentBuilderFactory.newInstance()", hints, factory) == ("xxe", "text")
+    assert overlay.classify_sink("read", "f.read()", hints, "pkg.open.read:void()") is None
+    assert overlay._declaring_type("app.js::program:query") == ""
 
 
 def test_a_dotted_hint_needs_its_qualifier_for_a_name_match():
@@ -171,10 +189,10 @@ def test_call_roles(tmp_path):
     e.flow(src, src, 1, "inferred")
     e.flow(src, mid, 1, "proven")
     rows = {r["uid"]: r for r in _plan(e, tmp_path).call_props}
-    assert rows[e.uid(src)] == {"uid": e.uid(src), "is_source": True, "sink_category": "code_exec",
+    assert rows[e.uid(src)] == {"uid": e.uid(src), "is_source": True, "reads_input": False, "sink_category": "code_exec",
                                 "sink_match": "name", "is_sanitizer": False}
     assert rows[e.uid(mid)]["is_source"] is False and rows[e.uid(mid)]["is_sanitizer"] is True
-    assert rows[e.uid(other)] == {"uid": e.uid(other), "is_source": False, "sink_category": None,
+    assert rows[e.uid(other)] == {"uid": e.uid(other), "is_source": False, "reads_input": False, "sink_category": None,
                                   "sink_match": None, "is_sanitizer": False}
 
 

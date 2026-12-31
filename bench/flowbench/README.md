@@ -38,15 +38,14 @@ Each case is built as its own scan, `flowbench-<lang>-<pattern>`, and that scan 
 
 A case passes when every source, sink, flow and guard in it is right. `sanitized` is reported on its own.
 
-**Measured on 2026-12-30: 5 of 21 cases pass strictly, 9 of 21 with either start.** Strict means the source is the
-line that reads the input. Either start, Krish's rule since 2026-12-30, also accepts the first call that takes the
-input; `measured.json` pins both (`passed`, `passed_either_start`).
+**Measured on 2026-12-31: 20 of 21 cases pass strictly.** A scan with the taint layer (`graph/taintflow.py`) is
+read through it: a source is a node with `reads_input`, a call or a parameter, and the flows are TaintFlows. The one
+failure is Java `guarded_route`: `@PreAuthorize` reads "unknown" (gap 10).
 
-Orion marks calls, so its source is the first call that takes the input, not the line that reads it. That is a
-failure here, and hides the others. A second table, added after the first results had been seen, ignores the line of the
-source: 12 of 21. A pass there says only that the graph has some source and some flow into the sink. Two of the 12 are
-worth nothing: Java `sanitized` is not earned (its flow starts at the SQL call itself), and JavaScript `constant_input`
-could not fail its flow check (Express has no SQL in candidate flows).
+Before the taint layer, on 2026-12-30, the same cases read through `is_source` and CandidateFlow gave 5 of 21
+strictly and 9 of 21 with either start (the first call that takes the input also counts, Krish's rule since
+2026-12-30); ignoring the line of the source, 12 of 21. A scan without the layer, such as a `--no-stream` build, is
+still read that way, and `measured.json` pins both `passed` and `passed_either_start`.
 
 | Verdict | Meaning |
 |---|---|
@@ -61,7 +60,7 @@ could not fail its flow check (Express has no SQL in candidate flows).
 
 ## The pinned outcome
 
-`measured.json` holds what the 2026-12-30 run gave for every expectation, failures included. It is a measurement, not a
+`measured.json` holds what the 2026-12-31 run gave for every expectation, failures included. It is a measurement, not a
 goal. `tests/test_flowbench_measured.py` (slow; needs Joern, Neo4j and `ORION_LIVE_NEO4J=1`) runs the cases again and
 fails when any of them moves, up or down. When the change is meant, pin the new outcome:
 

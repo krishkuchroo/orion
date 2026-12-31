@@ -37,7 +37,7 @@ from .schema import NODE_KEY
 # (overlay_store.OVERLAY_LABELS, spelled out because that module imports this one). A new label carrying
 # scan_id must be added here or a scan delete misses it (tests/test_scan_delete.py checks the live database).
 SCAN_LABELS: tuple[str, ...] = (*NODE_KEY, "Chunk", "OrionScan",
-                                "Guard", "Repo", "Folder", "Finding", "Route")
+                                "Guard", "Repo", "Folder", "Finding", "Route", "TaintFlow")
 
 DELETE_BATCH_SIZE = 10000
 
