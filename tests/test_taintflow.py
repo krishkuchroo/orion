@@ -134,9 +134,12 @@ def test_every_parameter_but_the_receiver_is_a_possible_origin():
 
 
 # ─────────────────────────────── the walk across functions ───────────────────────────────
-def _tables(direct, *, closure=None, callee=None, slot=None, origins=(), roots=()):
+def _tables(direct, *, closure=None, callee=None, slot=None, origins=(), roots=(), key_writes=(), key_checked=(),
+            via=None, callbacks=None, field_writes=None, field_reads=None):
     return {"direct": direct, "closure": closure or {}, "callee": callee or {}, "param_slot": slot or {},
-            "origins": list(origins), "roots": list(roots)}
+            "origins": list(origins), "roots": list(roots), "key_writes": list(key_writes),
+            "key_checked": list(key_checked), "via": via or {}, "callbacks": callbacks or {},
+            "field_writes": field_writes or {}, "field_reads": field_reads or {}}
 
 
 def test_the_walk_enters_a_callee_through_the_parameter_the_argument_binds_to():
@@ -144,20 +147,214 @@ def test_the_walk_enters_a_callee_through_the_parameter_the_argument_binds_to():
                      callee={"helper": "m"}, slot={("m", 1): "p1", ("m", 2): "p2"})
     edges, truncated = taintflow._walk(tables, ["o"])
     assert not truncated
-    assert edges == {("o", "helper"): (frozenset({2}), False), ("helper", "sink"): (frozenset({1}), True)}
+    none = frozenset()
+    assert edges == {("o", "helper"): (frozenset({2}), False, none), ("helper", "sink"): (frozenset({1}), True, none)}
+
+
+def test_the_walk_enters_a_function_passed_to_a_call_that_holds_the_value():
+    """`keys.reduce((o, k) => { o[k] = 1 })`: the callback's parameters hold what `keys` held. A guess, so the
+    edge is `crossed` (shown as "inferred")."""
+    tables = _tables({"o": [("reduce", 0)], "k": [("write", 2)]}, slot={("cb", 1): "o1", ("cb", 2): "k"},
+                     callbacks={"reduce": ["cb"]}, via={("k", "write"): (4, 5)})
+    edges, _ = taintflow._walk(tables, ["o"])
+    assert edges[("reduce", "write")] == (frozenset({2}), True, frozenset({4, 5}))
+    assert ("reduce", "write") not in taintflow._walk({**tables, "callbacks": {}}, ["o"])[0]
 
 
 def test_the_walk_follows_a_call_result_and_a_captured_value():
     tables = _tables({"o": [("a", 1)], "a": [("b", 1)], "t": [("c", 1)]}, closure={"o": ["t"]})
     edges, _ = taintflow._walk(tables, ["o"])
     assert set(edges) == {("o", "a"), ("a", "b"), ("o", "c")}
-    assert all(not crossed for _, crossed in edges.values())
+    assert all(not crossed for _, crossed, _ in edges.values())
+
+
+def test_the_walk_goes_from_a_field_that_was_written_to_every_read_of_it():
+    """`this.url = url` in one method, `fetch(this.url)` in another: a guess (two classes in one file can share
+    a field name), so `crossed`."""
+    tables = _tables({"read": [("fetch", 1)]}, field_writes={"o": [("a.js", "url")]},
+                     field_reads={("a.js", "url"): ["read"], ("a.js", "other"): ["no"]})
+    edges, _ = taintflow._walk(tables, ["o"])
+    assert edges == {("o", "fetch"): (frozenset({1}), True, frozenset())}
+
+
+def test_a_value_read_in_a_helper_goes_back_to_every_caller_but_an_argument_does_not():
+    """`function id(req) { return req.query.id }` and `db.query(id(req))`: the read is in the helper, the sink
+    in the caller. A value that came in as an argument does not go back out to the other callers."""
+    tables = _tables({"call_a": [("sink_a", 1)], "call_b": [("sink_b", 1)], "o": [("call_a", 1)], "p": [("inner", 1)]},
+                     callee={"call_a": "helper", "call_b": "helper"}, slot={("helper", 1): "p"})
+    tables["returns"] = {"read": "helper", "inner": "helper"}
+    up, _ = taintflow._walk(tables, ["read"])                  # starts in the helper: both callers have it
+    assert set(up) == {("read", "sink_a"), ("read", "sink_b")} and all(crossed for _, crossed, _ in up.values())
+    down, _ = taintflow._walk(tables, ["o"])                   # passed in by one caller: only that caller
+    assert ("inner", "sink_b") not in down and ("o", "sink_b") not in down and ("call_a", "sink_a") in down
+
+
+def test_a_function_says_which_of_its_own_values_it_returns():
+    s = Seg()
+    p = s.param("p")
+    read = s.call("load")
+    kept = s.ident("row")
+    out = s.node("RETURN", CODE="return row")
+    passed = s.node("RETURN", CODE="return p")
+    s.rd(read, kept, out)
+    s.rd(p, passed)
+    assert s.tables()["returns"] == [read]                     # a returned parameter needs no rule
 
 
 def test_the_walk_stops_at_the_edge_limit(monkeypatch):
     monkeypatch.setattr(taintflow, "MAX_EDGES", 2)
     edges, truncated = taintflow._walk(_tables({"o": [("a", 1), ("b", 1), ("c", 1)]}), ["o"])
     assert truncated and len(edges) == 2
+
+
+# ─────────────────────────────── a value kept on the object ───────────────────────────────
+def test_a_value_stored_in_a_field_and_the_reads_of_that_field():
+    s = Seg()
+    next(v for v in s.vertices if v["id"] == s.method)["properties"]["FILENAME"] = "a.js"
+    url = s.param("url")
+    value = s.ident("url")
+    target = s.access(s.ident("this"), "url")
+    s.call("<operator>.assignment", target, value)
+    s.rd(url, value, target)
+    read = s.access(s.ident("this"), "host")
+    fetch = s.call("fetch", read)
+    idle = s.access(s.ident("this"), "unused")             # read, but it goes nowhere
+    s.call("<operator>.assignment", s.ident("x"), idle)
+    t = s.tables()
+    assert t["field_writes"] == {url: [("a.js", "url")]}
+    assert t["field_reads"] == {("a.js", "host"): [read]} and t["direct"][read] == [(fetch, 1)]
+
+
+def test_a_method_call_on_a_field_with_a_tainted_argument_stores_the_value():
+    """`this.items.push(x)`: the list on the object now holds `x`."""
+    s = Seg()
+    next(v for v in s.vertices if v["id"] == s.method)["properties"]["FILENAME"] = "a.py"
+    x = s.param("x")
+    arg, items = s.ident("x"), s.access(s.ident("self"), "items")
+    push = s.call("push", arg, receiver=items)
+    s.rd(x, arg, items)
+    assert s.tables()["field_writes"] == {x: [("a.py", "items")]}
+
+
+# ─────────────────────────────── whose parameters are input ───────────────────────────────
+def test_a_function_only_tests_or_itself_call_is_a_root():
+    def method(name, path):
+        return {"label": "METHOD", "properties": {"NAME": name, "FILENAME": path, "IS_EXTERNAL": False}}
+
+    vertices = {1: method("merge", "lib/merge.js"), 2: method("helper", "lib/merge.js"),
+                3: method("check", "test/merge.test.js"), 4: method("<lambda>0", "lib/index.js"),
+                5: method("<lambda>1", "lib/index.js"), 6: method("<init>", "lib/Client.java")}
+    full = {i: f"m{i}" for i in vertices}
+    # merge: called by the test and by itself. helper: called by merge. check: a test. <lambda>0: exported.
+    # <lambda>1: handed to a call. <init>: never called.
+    roots = taintflow.root_functions(vertices, full, called={1, 2}, has_param={1, 2, 3, 4, 5, 6}, passed={"m5"},
+                                     callgraph={3: {1}, 1: {1, 2}})
+    assert roots == {"m1", "m4", "m6"}
+    assert taintflow.root_functions(vertices, full, {1, 2}, {1, 2, 3, 4, 5, 6}, {"m5"}) == {"m4", "m6"}
+
+
+def test_test_paths():
+    yes = ["test/a.js", "src/__tests__/a.ts", "tests/unit/x.py", "pkg/test_x.py", "x_test.go", "a.spec.ts",
+           "src/test/java/FooTest.java", "FooIT.java", "examples/run.js", "bench/mutable.js"]
+    no = ["src/index.js", "lib/latest.js", "app/contest.py", "src/main/java/Attestation.java", "protest/a.js"]
+    assert all(taintflow.is_test_path(p) for p in yes) and not any(taintflow.is_test_path(p) for p in no)
+
+
+# ─────────────────────────────── a write under a key the caller chose ───────────────────────────────
+def _index(s, base, key):
+    return s.call("<operator>.indexAccess", base, key)
+
+
+def test_a_tainted_key_of_a_property_write_is_reached():
+    """`obj[k] = v` with `k` from outside: the assignment is where the value lands."""
+    s = Seg()
+    k, v = s.param("k"), s.param("v", 2)
+    key, value = s.ident("k"), s.ident("v")
+    write = s.call("<operator>.assignment", _index(s, s.ident("obj"), key), value)
+    s.rd(k, key)
+    s.rd(v, value)
+    t = s.tables()
+    assert t["direct"][k] == [(write, 2)] and t["key_writes"] == [write] and t["key_checked"] == []
+    assert v not in t["direct"]                         # a tainted value under a fixed key is not this sink
+
+
+def test_every_key_on_the_way_to_the_write_counts_and_a_literal_key_does_not():
+    """`obj[a][b].c = v`: either key can name `__proto__`. `obj["x"] = v` has no key to choose."""
+    s = Seg()
+    a, b = s.param("a"), s.param("b", 2)
+    ka, kb = s.ident("a"), s.ident("b")
+    inner = _index(s, _index(s, s.ident("obj"), ka), kb)
+    write = s.call("<operator>.assignment", s.access(inner, "c"), s.ident("v"))
+    fixed = s.call("<operator>.assignment", _index(s, s.ident("obj"), s.node("LITERAL", CODE='"x"')), s.ident("v"))
+    s.rd(a, ka)
+    s.rd(b, kb)
+    t = s.tables()
+    assert t["direct"][a] == [(write, 2)] and t["direct"][b] == [(write, 2)] and t["key_writes"] == [write]
+    assert fixed not in t["key_writes"]
+
+
+def test_a_key_is_matched_by_the_name_of_a_variable_that_holds_the_value():
+    """Joern draws no REACHING_DEF edge into the key of `obj[key]`: `k = keys[i]; t[k] = v` is found because
+    the value was put in a variable called `k`."""
+    s = Seg()
+    keys = s.param("keys")
+    read = _index(s, s.ident("keys"), s.ident("i"))
+    k = s.ident("k")
+    s.call("<operator>.assignment", k, read)
+    write = s.call("<operator>.assignment", _index(s, s.ident("t"), s.ident("k")), s.ident("v"))
+    other = s.call("<operator>.assignment", _index(s, s.ident("t"), s.ident("j")), s.ident("v"))
+    s.rd(keys, read, k)
+    t = s.tables()
+    assert t["direct"][keys] == [(write, 2)] and sorted(t["key_writes"]) == sorted([write, other])
+
+
+def test_the_lines_between_an_entry_and_what_it_reaches_are_kept():
+    """`x = p` on line 2, `y = x` on line 3, `run(y)` on line 4: the value was on 2 and 3 before the call."""
+    s = Seg()
+    p = s.param("p")
+    x, y = s.node("IDENTIFIER", NAME="x", LINE_NUMBER=2), s.node("IDENTIFIER", NAME="y", LINE_NUMBER=3)
+    use = s.node("IDENTIFIER", NAME="y", LINE_NUMBER=4)
+    run = s.call("run", use)
+    s.rd(p, x, y, use)
+    assert s.tables()["via"] == {(p, run): (2, 3, 4)}
+
+
+def test_one_operand_of_a_comparison_does_not_taint_the_other():
+    """Joern links `a` to `b` in `a === b`. Only an assignment moves a value across."""
+    s = Seg()
+    a = s.param("a")
+    left, right, later = s.ident("a"), s.ident("b"), s.ident("b")
+    s.call("<operator>.equals", left, right)
+    sink = s.call("query", later)
+    s.rd(a, left, right, later)
+    assert a not in s.tables()["direct"]
+    target, value = s.ident("x"), s.ident("a")
+    s.call("<operator>.assignment", target, value)
+    use = s.ident("x")
+    run = s.call("run", use)
+    s.rd(a, value, target, use)
+    assert s.tables()["direct"][a] == [(run, 1)] and sink not in [c for c, _ in s.tables()["direct"][a]]
+
+
+def test_a_read_under_a_tainted_key_is_not_a_write():
+    s = Seg()
+    k = s.param("k")
+    key = s.ident("k")
+    s.call("<operator>.assignment", s.ident("x"), _index(s, s.ident("obj"), key))
+    s.rd(k, key)
+    t = s.tables()
+    assert k not in t["direct"] and t["key_writes"] == []
+
+
+def test_a_function_that_names_proto_has_checked_its_key_writes():
+    s = Seg()
+    k = s.param("k")
+    key = s.ident("k")
+    write = s.call("<operator>.assignment", _index(s, s.ident("obj"), key), s.ident("v"))
+    s.call("<operator>.equals", s.ident("k"), s.node("LITERAL", CODE="'__proto__'"))
+    s.rd(k, key)
+    assert s.tables()["key_checked"] == [write]
+
 
 
 # ─────────────────────────────── the plan ───────────────────────────────
@@ -187,6 +384,24 @@ def test_a_flow_runs_from_the_read_to_the_sink(tmp_path):
     assert out["reads"] == {e.uid(read)}
     assert ("CpgCall", e.uid(read), e.uid(sink), {"arg_index": 1, "provenance": "proven"}) in out["taints"]
     assert [x[0] for x in out["edges"]] == ["STARTS_AT", "ENDS_AT", "STEP", "STEP"]
+    assert json.loads(flow["path_lines"]) == [[], []]
+
+
+def test_a_flow_says_which_lines_the_value_was_on_between_its_steps(tmp_path):
+    e = Env()
+    e.method("a.js::handler", "handler", "a.js", line=1)
+    props = e.param("a.js::handler", "id", line=1)
+    pid = next(n["id"] for n in e.nodes if n["props"] is props)
+    build = e.call("format", "format(id)", path="a.js", line=4)
+    sink = e.call("eval", "eval(code)", path="a.js", line=9)
+    tables = _tables({pid: [(build, 1)], build: [(sink, 1)]}, origins=[{"node": pid, "kind": "param"}],
+                     via={(pid, build): (2, 3), (build, sink): (6, 7)})
+    out = _layer(e, tables, tmp_path, sources={"a.js::handler"})
+    (flow,) = out["flows"]
+    assert json.loads(flow["path_uids"]) == [e.uid(build), e.uid(sink)]
+    assert json.loads(flow["path_lines"]) == [[2, 3], [6, 7]]          # into step 0, then into step 1
+    assert ("CpgCall", e.uid(build), e.uid(sink),
+            {"arg_index": 1, "provenance": "proven", "via_lines": [6, 7]}) in out["taints"]
 
 
 def test_a_sink_reached_only_as_the_receiver_is_no_flow(tmp_path):
@@ -247,6 +462,89 @@ def test_the_best_flow_into_each_sink_is_listed_before_a_second_one(tmp_path):
                      origins=[{"node": a, "kind": "read"}, {"node": b, "kind": "read"}])
     ranked = [(f["sink_category"], f["source_line"]) for f in _layer(e, tables, tmp_path)["flows"]]
     assert ranked == [("code_exec", 1), ("redirect", 1), ("code_exec", 2)]
+
+
+def test_a_sink_known_by_its_type_counts_when_the_object_is_tainted(tmp_path):
+    """`root.child(value).exists()`: the path object is built from input. A sink known by its name still needs
+    the value as an argument."""
+    e = Env()
+    read = e.call("<operator>.fieldAccess", "req.query.icon", path="A.java", line=1)
+    exists = e.call("exists", "file.exists()", path="A.java", line=2, full="hudson.FilePath.exists:boolean()")
+    query = e.call("query", "q.query(sql)", path="A.java", line=3)
+    tables = _tables({read: [(exists, 0), (query, 0)]}, origins=[{"node": read, "kind": "read"}])
+    envelope = e.build()
+    envelope["taint_tables"] = tables
+    plan = overlay.build_plan(joern_adapter.normalize(envelope, SID), envelope, profiles.GENERIC, str(tmp_path))
+    flows = [p for label, p in plan.nodes if label == "TaintFlow"]
+    assert [(f["sink_uid"], f["sink_category"]) for f in flows] == [(e.uid(exists), "path")]
+
+
+def test_a_stored_source_starts_flows_ranked_after_the_others(tmp_path):
+    """A database row or another service's answer is input too, but less surely the caller's."""
+    e = Env()
+    read = e.call("<operator>.fieldAccess", "req.query.id", line=1)
+    row = e.call("fetchone", "cur.fetchone()", line=2)
+    low = e.call("redirect", "res.redirect(u)", line=3)
+    high = e.call("eval", "eval(code)", line=4)
+    tables = _tables({read: [(low, 1)], row: [(high, 1)]}, origins=[{"node": read, "kind": "read"}])
+    envelope = e.build()
+    batch = joern_adapter.normalize(envelope, SID)
+    calls = {p["uid"]: p for label, p in batch.nodes if label == "CpgCall"}
+    rows = overlay._call_props(calls, batch, profiles.role_vocab(profiles.EXPRESS, tmp_path))
+    uid_of = {n["id"]: joern_adapter.call_uid(SID, n["props"]) for n in envelope["nodes"] if n["label"] == "CALL"}
+
+    def run(stored):
+        return taintflow.plan(SID, tables, envelope=envelope, uid_of=uid_of, param_uid=joern_adapter.param_uid,
+                              calls=calls, call_rows=rows, methods={}, method_of_call={}, source_methods=set(),
+                              guard_of={}, stored=frozenset(stored))
+
+    assert [f["source_kind"] for f in run(())["flows"]] == ["request"]
+    out = run({e.uid(row)})
+    # eval is the more severe sink, yet the request flow is listed first.
+    assert [(f["source_kind"], f["sink_category"], f["rank"]) for f in out["flows"]] == [
+        ("request", "redirect", 0), ("stored", "code_exec", 1)]
+    assert out["reads"] == {e.uid(read)}                       # `reads_input` stays for what the caller sent
+
+
+def test_the_overlay_names_the_stored_sources_from_the_role_vocabulary(tmp_path):
+    e = Env()
+    row = e.call("fetchone", "cur.fetchone()", line=2)
+    get = e.call("get", "cache.get(k)", line=3)                # too plain a name to be one
+    sink = e.call("eval", "eval(code)", line=4)
+    envelope = e.build()
+    envelope["taint_tables"] = _tables({row: [(sink, 1)], get: [(sink, 1)]})
+    plan = overlay.build_plan(joern_adapter.normalize(envelope, SID), envelope, profiles.EXPRESS, str(tmp_path))
+    flows = [p for label, p in plan.nodes if label == "TaintFlow"]
+    assert [(f["source_kind"], f["source_uid"]) for f in flows] == [("stored", e.uid(row))]
+    assert all(r["reads_input"] is False for r in plan.call_props)
+
+
+def test_a_plain_name_is_a_stored_source_only_when_the_call_names_the_store():
+    full = "pymongo.py:<module>.MongoClient.<member>(auth2).<member>(users).find"
+    assert overlay.names_stored("mongo~find", "find", "db.users.find({})", full)
+    assert not overlay.names_stored("mongo~find", "find", "items.find(x => x.ok)", "<unknownFullName>")
+    assert not overlay.names_stored("mongo~find", "aggregate", "db.users.aggregate([])", full)
+    assert overlay.names_stored("fetchone", "fetchone", "cur.fetchone()", "")
+
+
+def test_a_key_write_is_a_prototype_pollution_sink_in_javascript_only(tmp_path):
+    def run(path, checked=()):
+        e = Env()
+        read = e.call("<operator>.fieldAccess", "req.body.key", path=path, line=1)
+        write = e.call("<operator>.assignment", "obj[key] = value", path=path, line=2)
+        tables = _tables({read: [(write, 2)]}, origins=[{"node": read, "kind": "read"}], key_writes=[write],
+                         key_checked=[write] if checked else [])
+        return e, read, write, _layer(e, tables, tmp_path)
+
+    e, read, write, out = run("lib/set.js")
+    (flow,) = out["flows"]
+    assert (flow["sink_uid"], flow["sink_category"], flow["sink_match"]) == (e.uid(write), "prototype_pollution", "key_write")
+    assert flow["sanitized"] is False and json.loads(flow["path_uids"]) == [e.uid(read), e.uid(write)]
+    assert ("CpgCall", e.uid(read), e.uid(write), {"arg_index": 2, "provenance": "proven"}) in out["taints"]
+
+    assert run("lib/set.js", checked=True)[3]["flows"][0]["sanitized"] is True     # the function names __proto__
+    e, read, write, out = run("lib/set.py")                                        # a dict key is not a prototype
+    assert out["flows"] == [] and out["taints"] == []
 
 
 def test_enclosing_finds_the_handler_a_callback_is_nested_in():

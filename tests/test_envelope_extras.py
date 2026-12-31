@@ -173,6 +173,22 @@ def test_argument_order_and_annotations():
     # Sorted, merged per FULL_NAME; a parameter's annotation is not the method's.
     assert env["method_annotations"] == {
         "A.list": ["GetMapping", "PreAuthorize"], "A.save": ["Audited", "PostMapping"]}
+    # The text is kept for the annotations that have one; these hand-built nodes carry no CODE.
+    assert env["method_annotation_text"] == {}
+
+
+def test_annotation_text_is_kept_per_method_and_survives_a_resume(tmp_path):
+    graph = _annotated()
+    code = "@PreAuthorize(\"hasRole('ADMIN')\")"
+    graph["vertices"] = [_v(11, "ANNOTATION", NAME="PreAuthorize", FULL_NAME="x.PreAuthorize", CODE=code)
+                         if v == _v(11, "ANNOTATION", NAME="PreAuthorize", FULL_NAME="x.PreAuthorize") else v
+                         for v in graph["vertices"]]
+    legacy = joern_adapter.project_graphson(graph, profile=profiles.EXPRESS)
+    _write_segments(tmp_path / "segments.jsonl", graph)
+    with pytest.raises(S.SimulatedCrash):
+        S.build_envelope("unused", tmp_path, profiles.EXPRESS, queue_size=1, resume=True, simulate_crash_after=1)
+    resumed = S.build_envelope("unused", tmp_path, profiles.EXPRESS, queue_size=1, resume=True)
+    assert resumed["method_annotation_text"] == legacy["method_annotation_text"] == {"A.list": {"PreAuthorize": code}}
 
 
 @pytest.mark.parametrize("graph", [GRAPHSON, _annotated()], ids=["js", "annotated"])

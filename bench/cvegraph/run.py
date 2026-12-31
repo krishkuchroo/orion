@@ -14,6 +14,8 @@ What is measured, per pair and per flow layer (`CandidateFlow`, and `TaintFlow` 
   site_calls       calls the graph has on the lines the fix changed (vulnerable commit)
   flows            flows in the whole vulnerable scan (the noise an agent has to read through)
   through_fix      flows that pass through one of those calls
+  on_fix_line      flows with a step on the fix, or whose value is on a changed line between two steps
+                   (TaintFlow.path_lines; a CandidateFlow has none, so for it this equals through_fix)
   gone_on_patched  of those, the ones with no counterpart on the patched commit (same source and sink by file,
                    diff-mapped line and call name)
   best_rank        the best rank of a flow through the fix (0 is the top of the list)
@@ -64,8 +66,12 @@ def _flows(db, scan_id: str, label: str, root: str) -> list[dict]:
         source = calls.get(p.get("source_uid"))
         if source is None and p.get("source_file") is not None:      # a TaintFlow that starts at a parameter
             source = (_root_strip(p["source_file"], root), p.get("source_line"), p.get("source_name"))
+        lines = p.get("path_lines")
+        lines = json.loads(lines) if isinstance(lines, str) else []
+        # (file, line) of every line the value is on between two steps: the file is the step's own.
+        between = {(calls[uid][0], line) for uid, on in zip(path, lines) if uid in calls for line in on}
         flows.append({"uid": p.get("uid"), "rank": p.get("rank"), "path_uids": path, "source": source,
-                      "sink": calls.get(p.get("sink_uid")), "category": p.get("sink_category")})
+                      "sink": calls.get(p.get("sink_uid")), "category": p.get("sink_category"), "between": between})
     return flows
 
 
@@ -78,20 +84,36 @@ def _layer(db, label: str, vuln: dict, patched: dict, hunks: list[dict], site_ui
     v = _flows(db, vuln["scan_id"], label, vuln["root"])
     p = _flows(db, patched["scan_id"], label, patched["root"])
     on_patched = {(f["source"], f["sink"]) for f in p if f["source"] and f["sink"]}
-    through = sorted((f for f in v if site_uids.intersection(f["path_uids"])),
-                     key=lambda f: (f["rank"] is None, f["rank"] or 0))
-    gone = unresolved = 0
-    for f in through:
-        if not (f["source"] and f["sink"]):
-            unresolved += 1
-            continue
-        (sf, sl), (kf, kl) = (fixmap.map_line(hunks, f["source"][0], f["source"][1]),
-                              fixmap.map_line(hunks, f["sink"][0], f["sink"][1]))
-        if not any(((sf, a, f["source"][2]), (kf, b, f["sink"][2])) in on_patched for a in sl for b in kl):
-            gone += 1
+    def by_rank(flows):
+        return sorted(flows, key=lambda f: (f["rank"] is None, f["rank"] or 0))
+
+    def changed(file, line) -> bool:
+        return any((h.get("old_file") or h.get("file")) == file
+                   and h["old_start"] <= line <= max(h["old_end"], h["old_start"]) for h in hunks)
+
+    def gone_of(flows) -> tuple[int, int]:
+        gone = unresolved = 0
+        for f in flows:
+            if not (f["source"] and f["sink"]):
+                unresolved += 1
+                continue
+            (sf, sl), (kf, kl) = (fixmap.map_line(hunks, f["source"][0], f["source"][1]),
+                                  fixmap.map_line(hunks, f["sink"][0], f["sink"][1]))
+            if not any(((sf, a, f["source"][2]), (kf, b, f["sink"][2])) in on_patched for a in sl for b in kl):
+                gone += 1
+        return gone, unresolved
+
+    through = by_rank(f for f in v if site_uids.intersection(f["path_uids"]))
+    # Wider: a step is on the fix, or the value is on a changed line between two steps (TaintFlow only: a
+    # CandidateFlow has no such lines, so for it the two counts are equal).
+    on_line = by_rank(f for f in v if site_uids.intersection(f["path_uids"])
+                      or any(changed(file, line) for file, line in f["between"]))
+    gone, unresolved = gone_of(through)
     return {"flows": len(v), "flows_patched": len(p), "through_fix": len(through), "gone_on_patched": gone,
             "unresolved": unresolved, "best_rank": through[0]["rank"] if through else None,
-            "categories_through_fix": sorted({f["category"] for f in through if f["category"]})}
+            "categories_through_fix": sorted({f["category"] for f in through if f["category"]}),
+            "on_fix_line": len(on_line), "on_fix_line_gone": gone_of(on_line)[0],
+            "on_fix_line_best_rank": on_line[0]["rank"] if on_line else None}
 
 
 def _build(mirror: str, sha: str, heap_gb: int, tmp_root: str | None) -> dict:
@@ -193,6 +215,9 @@ def summarise(records: list[dict]) -> dict:
             "median_flows_per_scan": statistics.median(x["flows"] for x in have) if have else None,
             "median_best_rank": statistics.median(ranks) if ranks else None,
             "best_rank_in_top_10": sum(r < 10 for r in ranks),
+            # A record written before these two fields existed counts as its strict numbers.
+            "value_on_fix_line": sum(x.get("on_fix_line", x["through_fix"]) > 0 for x in have),
+            "value_on_fix_line_gone": sum(x.get("on_fix_line_gone", x["gone_on_patched"]) > 0 for x in have),
         }
     return out
 
@@ -201,23 +226,27 @@ def report(records: list[dict]) -> str:
     s = summarise(records)
     lines = [f"pairs {s['pairs']}: built {s['built']}, build failed {s['build_failed']}, not checked {s['not_checked']}",
              f"fix site has calls in the graph: {_share(s['fix_site_has_calls'], s['built'])}", ""]
-    lines.append(f"{'layer':<10} {'flow through fix':>18} {'gone on patched':>17} {'flows/scan':>11} {'best rank':>10} {'top 10':>7}")
+    lines.append(f"{'layer':<10} {'flow through fix':>18} {'gone on patched':>17} {'flows/scan':>11} {'best rank':>10} "
+                 f"{'top 10':>7} {'on a fix line':>15} {'gone':>13}")
     for name, m in s["layers"].items():
         if not m["scans_with_layer"]:
             lines.append(f"{name:<10} {'no scan has this layer':>18}")
             continue
         lines.append(f"{name:<10} {_share(m['flow_through_fix'], s['built']):>18} "
                      f"{_share(m['flow_gone_on_patched'], s['built']):>17} {m['median_flows_per_scan']:>11} "
-                     f"{str(m['median_best_rank']):>10} {m['best_rank_in_top_10']:>7}")
+                     f"{str(m['median_best_rank']):>10} {m['best_rank_in_top_10']:>7} "
+                     f"{_share(m['value_on_fix_line'], s['built']):>15} "
+                     f"{_share(m['value_on_fix_line_gone'], s['built']):>13}")
     lines += ["", f"{'pair':<22} {'lang':<5} {'result':<13} {'site calls':>10}  " + "  ".join(
-        f"{n}: through/gone/all" for n in LAYERS)]
+        f"{n}: through/gone/all (on line)" for n in LAYERS)]
     for r in records:
         cells = []
         for name in LAYERS:
             x = (r.get("layers") or {}).get(name)
-            cells.append(f"{x['through_fix']}/{x['gone_on_patched']}/{x['flows']}" if x else "-")
+            wide = f" ({x['on_fix_line']})" if x and "on_fix_line" in x else ""
+            cells.append(f"{x['through_fix']}/{x['gone_on_patched']}/{x['flows']}{wide}" if x else "-")
         lines.append(f"{r['id'][:22]:<22} {str(r['language']):<5} {r['result']:<13} {str(r['site_calls']):>10}  "
-                     + "  ".join(f"{c:>20}" for c in cells))
+                     + "  ".join(f"{c:>26}" for c in cells))
     return "\n".join(lines)
 
 

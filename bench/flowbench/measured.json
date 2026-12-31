@@ -1,6 +1,6 @@
 {
   "measured_on": "2026-12-31",
-  "orion_commit": "8332d1f9412cd8388ad1e6a7bc1f6d815e85e776",
+  "orion_commit": "5fe76ab7b0274420d6f682aa70a9497cfcc55189",
   "cases": {
     "js/direct": {
       "passed": true,
@@ -325,12 +325,12 @@
       }
     },
     "java/guarded_route": {
-      "passed": false,
-      "passed_either_start": false,
+      "passed": true,
+      "passed_either_start": true,
       "expectations": {
         "listUsers guarded true": {
-          "held": false,
-          "verdict": "unknown"
+          "held": true,
+          "verdict": "right"
         }
       }
     },

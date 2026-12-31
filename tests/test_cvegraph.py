@@ -30,9 +30,18 @@ def test_summary_counts_only_pairs_that_built():
     assert (s["pairs"], s["built"], s["build_failed"], s["not_checked"]) == (5, 3, 1, 1)
     assert s["fix_site_has_calls"] == 2
     assert s["layers"]["candidate"] == {"scans_with_layer": 3, "flow_through_fix": 1, "flow_gone_on_patched": 1,
-                                        "median_flows_per_scan": 10, "median_best_rank": 7, "best_rank_in_top_10": 1}
+                                        "median_flows_per_scan": 10, "median_best_rank": 7, "best_rank_in_top_10": 1,
+                                        "value_on_fix_line": 1, "value_on_fix_line_gone": 1}
     taint = s["layers"]["taint"]
     assert (taint["scans_with_layer"], taint["flow_through_fix"], taint["median_flows_per_scan"]) == (2, 1, 2.0)
+
+
+def test_a_value_on_a_changed_line_is_counted_beside_the_strict_number():
+    wide = {**_layer(4, 0, 0), "on_fix_line": 2, "on_fix_line_gone": 1, "on_fix_line_best_rank": 3}
+    s = run.summarise([_rec("A", candidate=_layer(9, 0, 0), taint=wide)])
+    assert (s["layers"]["taint"]["flow_through_fix"], s["layers"]["taint"]["value_on_fix_line"],
+            s["layers"]["taint"]["value_on_fix_line_gone"]) == (0, 1, 1)
+    assert "0/0/4 (2)" in run.report([_rec("A", candidate=_layer(9, 0, 0), taint=wide)])
 
 
 def test_report_shows_each_pair_and_a_layer_no_scan_has():

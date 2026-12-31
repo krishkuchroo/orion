@@ -59,6 +59,15 @@ def _names_call(hint: str, name: str, code: str) -> bool:
     return hint.rstrip("(").rsplit(".", 1)[-1] == name and ("." not in hint or hint in code)
 
 
+def names_stored(hint: str, name: str, code: str, full_name: str) -> bool:
+    """True when `hint` (profiles.STORED_SOURCE_HINTS) names this call: as a sink hint does, or, for
+    "store~name", a call called `name` whose full name or text mentions `store` (any case)."""
+    if "~" in hint:
+        store, wanted = hint.lower().split("~", 1)
+        return name.lower() == wanted and store in f"{full_name} {code}".lower()
+    return _names_call(hint, name, code) or _names_type(hint, full_name)
+
+
 def _declaring_type(full_name: str) -> str:
     """The simple name of the type a call's method belongs to, from Joern's full name:
     `javax.xml.parsers.DocumentBuilder.parse:org.w3c.dom.Document(java.io.InputStream)` -> "DocumentBuilder",
@@ -432,9 +441,33 @@ _HARMLESS_DECORATORS = frozenset({
 _HARMLESS_ANNOTATIONS = frozenset({
     "Override", "Deprecated", "SuppressWarnings", "ResponseBody", "ResponseStatus", "Transactional", "CrossOrigin",
     "Cacheable", "CacheEvict", "Async", "Operation", "ApiOperation", "ApiResponse", "ApiResponses", "Timed",
+    "PermitAll",            # says the route is open: no guard, and no doubt
 })
-# Annotations whose argument decides (`@PreAuthorize("permitAll()")`): the envelope has names only.
+# Annotations whose argument decides (`@PreAuthorize("permitAll()")`). `_annotation_standing` reads it from
+# the envelope's `method_annotation_text`; without the text they stay "unknown".
 _UNREAD_ANNOTATIONS = frozenset({"PreAuthorize", "Secured"})
+_OPEN_EXPRESSION = re.compile(r"permitAll|isAnonymous|IS_AUTHENTICATED_ANONYMOUSLY|ROLE_ANONYMOUS", re.I)
+_AUTH_EXPRESSION = re.compile(
+    r"hasRole|hasAnyRole|hasAuthority|hasAnyAuthority|hasPermission|hasScope|isAuthenticated|"
+    r"isFullyAuthenticated|isRememberMe|denyAll|principal|authentication|#oauth2|ROLE_|SCOPE_|IS_AUTHENTICATED", re.I)
+
+
+def _annotation_standing(name: str, text: str | None) -> str:
+    """What `@PreAuthorize(..)` or `@Secured(..)` says, from its source text: "guard", "open" (it lets
+    everyone in, so it is no guard and no doubt either) or "unknown" (no text, an expression that mixes the
+    two, or one in none of the known words: `@PreAuthorize("@acl.check(#id)")` may or may not check the
+    caller)."""
+    if not text or "(" not in text:
+        return "unknown"
+    argument = text[text.index("(") + 1:]
+    is_open, checks = bool(_OPEN_EXPRESSION.search(argument)), bool(_AUTH_EXPRESSION.search(
+        _OPEN_EXPRESSION.sub("", argument)))
+    if is_open:
+        return "unknown" if checks else "open"
+    if checks:
+        return "guard"
+    # `@Secured("SUPERVISOR")`: any role name is a check. A PreAuthorize expression has to say so.
+    return "guard" if name == "Secured" and re.search(r"[\"'][^\"']+[\"']", argument) else "unknown"
 
 
 def _http_method(name: str) -> str | None:
@@ -624,14 +657,14 @@ class _Routes:
             return True
         return False
 
-    def registrations(self, packs: tuple[GuardPack, ...],
-                      annotations: dict[str, list[str]]) -> list[_Registration]:
+    def registrations(self, packs: tuple[GuardPack, ...], annotations: dict[str, list[str]],
+                      texts: dict[str, dict[str, str]] | None = None) -> list[_Registration]:
         """Every registration, tied to a handler or not, in a stable order."""
         out: set[_Registration] = set()
         decorators = self._decorators() if any(p.kind == "decorator" for p in packs) else {}
         for pack in packs:
             if pack.kind == "annotation":
-                out.update(self._annotated(pack, annotations))
+                out.update(self._annotated(pack, annotations, texts or {}))
             elif pack.kind == "middleware" or pack.name == "django":
                 read = self._middleware_call if pack.kind == "middleware" else self._path_call
                 for uid in sorted(self.calls):
@@ -848,14 +881,23 @@ class _Routes:
                                              _http_method(name), *below.read(pack), full))
         return out
 
-    def _annotated(self, pack: GuardPack, annotations: dict[str, list[str]]) -> list[_Registration]:
-        """Annotation names only: the envelope carries no annotation arguments, so no route."""
+    def _annotated(self, pack: GuardPack, annotations: dict[str, list[str]],
+                   texts: dict[str, dict[str, str]]) -> list[_Registration]:
+        """Annotation names, and for the annotations whose argument decides, their text (`texts`). No route
+        path is read."""
         out = []
         for full in sorted(annotations.keys() & self.methods.keys()):
             path, line = self.methods[full].get("file_path") or "<unknown>", self.methods[full].get("line") or 0
             guards, understood = [], True
             for a in annotations[full]:
                 if a in pack.route_names or a in _HARMLESS_ANNOTATIONS:
+                    continue
+                if a in _UNREAD_ANNOTATIONS:
+                    standing = _annotation_standing(a, texts.get(full, {}).get(a))
+                    if standing == "guard":
+                        guards.append(_Guard(pack.kind, a, path, line))
+                    elif standing == "unknown":
+                        understood = False
                     continue
                 if (a not in _UNREAD_ANNOTATIONS and _recognised(pack, "annotation", a)
                         and _standing(a, pack.guard_names) == "guard"):
@@ -1114,10 +1156,12 @@ def _method_props(methods: dict[str, dict], envelope: dict, by_method: dict[str,
 # ─────────────────────────────── the plan ───────────────────────────────
 def _taint_layer(out: Batch, batch: Batch, envelope: dict, tables: dict, uid_of: dict, calls: dict,
                  methods: dict, call_props: list[dict], entry_uid: dict[str, str], entry_props: list[dict],
-                 registrations: list[_Registration]) -> list[dict]:
+                 registrations: list[_Registration], stored_hints: tuple[str, ...] = (),
+                 sink_hints: dict[str, tuple[str, ...]] | None = None) -> list[dict]:
     """Emit the taint layer (graph/taintflow.py) into `out`, set `reads_input` on the call rows, and return
     the CpgParameter rows."""
     by_uid = {row["uid"]: row for row in entry_props}
+    sink_hints = sink_hints or {}
     states: dict[str, list[str]] = {}
     for r in registrations:
         if r.handler is not None:
@@ -1131,7 +1175,15 @@ def _taint_layer(out: Batch, batch: Batch, envelope: dict, tables: dict, uid_of:
     layer = taintflow.plan(
         batch.scan_id, tables, envelope=envelope, uid_of=uid_of, param_uid=param_uid, calls=calls,
         call_rows=call_props, methods=methods, method_of_call=method_of_call,
-        source_methods=set(entry_uid) | set(states), guard_of=guard_of)
+        source_methods=set(entry_uid) | set(states), guard_of=guard_of,
+        stored=frozenset(uid for uid, c in calls.items()
+                         if any(names_stored(h, c.get("name") or "", c.get("code") or "",
+                                             c.get("method_full_name") or "") for h in stored_hints)),
+        typed_sinks=frozenset(
+            row["uid"] for row in call_props
+            if row.get("sink_match") == "name" and row.get("sink_category") in sink_hints
+            and any(_names_type(h, calls[row["uid"]].get("method_full_name") or "")
+                    for h in sink_hints[row["sink_category"]])))
     for row in call_props:
         row["reads_input"] = row["uid"] in layer["reads"]
     have_params = {p["uid"] for label, p in batch.nodes if label == "CpgParameter"}
@@ -1169,7 +1221,8 @@ def build_plan(batch: Batch, envelope: dict, profile: Profile, repo_path: str) -
     out = Batch(batch.scan_id)      # the overlay's own buffer, so its records are stamped like the graph's
     _emit_params(out, methods, envelope)
     reader = _Routes(calls, methods, set(entry_uid), sites)
-    registrations = reader.registrations(vocab.packs, envelope.get("method_annotations", {}))
+    registrations = reader.registrations(vocab.packs, envelope.get("method_annotations", {}),
+                                         envelope.get("method_annotation_text"))
     _emit_guards(out, registrations, entry_uid)
     _emit_routes(out, registrations)
     entry_props = _entry_props(entry_uid, registrations)
@@ -1190,7 +1243,7 @@ def build_plan(batch: Batch, envelope: dict, profile: Profile, repo_path: str) -
     param_props: list[dict] = []
     if taint_tables is not None:
         param_props = _taint_layer(out, batch, envelope, taint_tables, uid_of, calls, methods, call_props,
-                                   entry_uid, entry_props, registrations)
+                                   entry_uid, entry_props, registrations, vocab.stored_hints, vocab.sink_hints)
         for label, props in out.nodes:
             if label == "Repo":
                 props["taint_layer"] = True

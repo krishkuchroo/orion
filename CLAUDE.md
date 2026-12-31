@@ -48,8 +48,11 @@ Spec: `docs/superpowers/specs/2026-12-30-new-day-design.md`. Plans:
   folder; macOS and Linux only.
 
 **Taint layer (2026-12-31, `orion/graph/taintflow.py`).** A second set of flows beside the frozen ones, written by
-the overlay of every streaming build: `reads_input` on the calls and parameters where input enters, `TAINTS` edges
-and `TaintFlow` nodes, and `taint_layer` on the Repo node. The agent's `flows` and `flow` tools read it when a scan
+the overlay of every build (streaming and `--no-stream`): `reads_input` on the calls and parameters where input
+enters, `TAINTS` edges and `TaintFlow` nodes, and `taint_layer` on the Repo node. Besides request reads and entry
+parameters it starts "stored" flows at database, service and file reads (ranked last), ends flows at
+`obj[key] = v` in JavaScript (prototype pollution), follows fields, callbacks and returned values, and keeps the
+lines a value was on between two calls (`via_lines`, `path_lines`). The agent's `flows` and `flow` tools read it when a scan
 has it, else CandidateFlow. It never changes FLOWS_TO, CandidateFlow, `rank` or `get_schema`. What it does and what
 it still misses: `docs/notes/taint-layer-2026-12-31.md`. Measure the graph on real CVE fixes with
 `python -m bench.cvegraph.run` (dev pairs only; `bench/cvegraph/README.md`). The scratch Neo4j has 1.2 GB and dies

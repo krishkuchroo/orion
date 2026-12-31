@@ -7,7 +7,7 @@ CpgMethod: full_name (key) name alias file_path line line_end is_external n_sink
 CpgCall: uid name code file_path line reachable_from_entry reads_input is_source is_sanitizer sink_category sink_match (name or text)
 CpgParameter: uid name line reads_input
 EntryPoint: uid method_full_name route http_method guarded
-TaintFlow: uid rank (3 is flow_id F3) source_uid source_kind (request or param) source_file source_line sink_uid sink_category sanitized guarded
+TaintFlow: uid rank (3 is flow_id F3) source_uid source_kind (request, param or stored) source_file source_line sink_uid sink_category sanitized guarded
 CandidateFlow: uid rank source_uid sink_uid sink_category sink_match source_kind (tainted or entry) sanitized guarded
 Route: uid route http_method guarded file_path line
 Guard: uid name kind file_path line

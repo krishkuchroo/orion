@@ -206,7 +206,7 @@ def build(repo_path: str, language: str | None = None,
     if profile is None:
         profile = profiles.select_profile(repo_path, display_language)
     t_build0 = time.monotonic()
-    taint: dict = {}        # filled by the streaming consumer: graph/taintflow.py's tables, for the overlay
+    taint: dict = {}        # filled by either build: graph/taintflow.py's tables, for the overlay
     # ---- incremental: parse only changed files (graph/incremental.py) ----
     incremental_extra: dict = {}
     if incremental and not stream and on_event is not None:
@@ -246,7 +246,7 @@ def build(repo_path: str, language: str | None = None,
                                                 mem_stats_path=mem_stats_path, taint_out=taint))
     else:
         envelope, _ = _timed(on_event, "parse+export (legacy)",
-                             lambda: joern_adapter.export_repo(repo_path, frontend, profile))
+                             lambda: joern_adapter.export_repo(repo_path, frontend, profile, taint_out=taint))
     dependencies = deps.parse_dependencies(repo_path)
     batch, _ = _timed(
         on_event, "normalize",

@@ -173,6 +173,21 @@ ROLE_SINK_HINTS: dict[str, tuple[str, ...]] = {
     "template": ("render_template_string", "Template", "compile", "renderString"),
 }
 
+# Calls whose result was stored or sent by someone else (second-order input): a database row, another service's
+# answer, a file, the environment. The taint layer starts "stored" flows there, ranked after the others. Only
+# names that say what they read: `get`, `find` and `query` are left out, unless the call also names the store:
+# "mongo~find" is a call named `find` whose full name or text has "mongo" in it.
+STORED_SOURCE_HINTS: tuple[str, ...] = (
+    "fetchone", "fetchall", "fetchmany", "findOne", "findById", "findByPk", "find_one", "getResultList",
+    "getSingleResult", "executeQuery", "queryForObject", "queryForList", "queryForMap", "ResultSet",
+    "requests.get", "requests.post", "urlopen", "axios.get", "axios.post", "fetch", "getForObject",
+    "getForEntity", "readEntity", "getInputStream",
+    "readFile", "readFileSync", "read_text", "readlines", "readLine", "readAllBytes", "readAllLines", "readString",
+    "getenv", "System.getenv",
+    "mongo~find", "mongo~aggregate", "mongo~distinct", "collection~find", "collection~aggregate",
+    "redis~get", "redis~hget", "redis~hgetall", "redis~lrange", "dynamo~get_item", "dynamo~scan", "dynamo~query",
+)
+
 _SANITIZER_HINTS: tuple[str, ...] = (
     "escape", "sanitize", "encodeURIComponent", "parseInt", "Number(", "validator.",
     "bleach.clean", "html.escape", "quote(", "PreparedStatement", "parameterize",
@@ -192,6 +207,7 @@ class RoleVocab:
     sink_hints: dict[str, tuple[str, ...]]
     sanitizer_hints: tuple[str, ...]
     packs: tuple[GuardPack, ...]
+    stored_hints: tuple[str, ...] = STORED_SOURCE_HINTS
 
 
 _EXPRESS_PACK = GuardPack(

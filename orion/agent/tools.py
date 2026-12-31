@@ -315,6 +315,13 @@ def _flow(ctx: ToolContext, a: dict) -> dict:
     if from_param:
         home, _ = _query(ctx, f"MATCH (f:{_flow_label(ctx)} {_S}) WHERE {rank} RETURN f.source_function AS function", 1)
         function = home[0]["function"] if home and home[0]["function"] is not None else function
+    # A TaintFlow knows the lines the value was on before each step (assignments and expressions, which are
+    # not calls and so not steps). A CandidateFlow has none.
+    kept, _ = _query(ctx, f"MATCH (f:{_flow_label(ctx)} {_S}) WHERE {rank} RETURN f.path_lines AS lines", 1)
+    try:
+        via = json.loads(kept[0]["lines"]) if kept and isinstance(kept[0].get("lines"), str) else []
+    except ValueError:
+        via = []
     entry: list[dict] = []
     if function is not None:
         entry = (_routes(ctx, _MAX_LIMIT, function=function)[0]
@@ -328,7 +335,9 @@ def _flow(ctx: ToolContext, a: dict) -> dict:
 
     return {**rows[0],
             "steps": [{"i": s["i"], "uid": s["uid"], "role": role(s), "file": s["file"],
-                       "function": s["function"], "line": s["line"], "code": s["code"]} for s in steps],
+                       "function": s["function"], "line": s["line"], "code": s["code"],
+                       **({"via_lines": via[n]} if n < len(via) and via[n] else {})}
+                      for n, s in enumerate(steps)],
             "entry": entry, "guards": sorted({g for e in entry for g in e["guards"]})}
 
 

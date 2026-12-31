@@ -451,6 +451,20 @@ def test_flow_tools_read_the_taint_layer_when_the_scan_has_one():
     assert flows and all("(f:TaintFlow " in q and "CandidateFlow" not in q for q in flows)
 
 
+def test_a_flow_shows_the_lines_the_value_was_on_before_each_step():
+    """Assignments are not calls, so they are not steps: the flow keeps their lines beside the step."""
+    flow = {**FLOW, "source_kind": "request", "source_code": "req.query.id"}
+    steps = [{"i": 0, "uid": "u0", "file": "a.js", "function": "f", "line": 1, "code": "req.query.id",
+              "is_sanitizer": False},
+             {"i": 1, "uid": "u2", "file": "a.js", "function": "f", "line": 9, "code": "db.q(x)", "is_sanitizer": False}]
+    db = FakeDb(TAINT, ("f.rank AS rank", [flow]), ("s.i AS i", steps),
+                ("f.path_lines AS lines", [{"lines": "[[], [3, 5]]"}]))
+    out = tools.call(ctx(db), "flow", {"flow_id": "F0"})
+    assert "via_lines" not in out["steps"][0] and out["steps"][1]["via_lines"] == [3, 5]
+    db = FakeDb(TAINT, ("f.rank AS rank", [flow]), ("s.i AS i", steps), ("f.path_lines AS lines", [{"lines": None}]))
+    assert all("via_lines" not in s for s in tools.call(ctx(db), "flow", {"flow_id": "F0"})["steps"])
+
+
 def test_a_flow_from_a_parameter_starts_in_the_parameters_function():
     flow = {**FLOW, "source_kind": "param", "source_code": "id", "source_uid": "p0"}
     db = FakeDb(TAINT, ("f.rank AS rank", [flow]), ("f.source_function AS function", [{"function": "a.js::handler"}]),

@@ -113,7 +113,10 @@ CandidateFlow are unchanged, so every gap below still stands for the lm and Clau
 
 ## Routes and guards
 
-### 10. Spring: `@PreAuthorize` and `@Secured` always read "unknown"
+### 10. Spring: `@PreAuthorize` and `@Secured` always read "unknown" (fixed 2026-12-31)
+- **Fixed:** the envelope carries the annotation's text (`method_annotation_text`) and
+  `overlay._annotation_standing` reads it: a role or authentication check is a guard, `permitAll()` is open, an
+  expression in neither set of words stays "unknown". `@PermitAll` is open too.
 - **Shows in:** flowbench `java/guarded_route`; guardbench spring. `@RolesAllowed` does give "true".
 - **Decided by:** `_UNREAD_ANNOTATIONS` and `_Routes._annotated` in `overlay.py`. The argument decides
   (`permitAll()` lets everyone in), and `_method_annotations` in `joern_adapter.py` passes on names only.

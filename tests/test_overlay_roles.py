@@ -621,10 +621,32 @@ def test_spring_annotations(spring_repo):
             for n in ("save", "list", "bare", "any", "pre", "own")} == {
         "save": ("true", None, "POST"), "list": ("false", None, "GET"),
         "bare": ("unknown", None, None), "any": ("false", None, None),
-        # `@PreAuthorize("permitAll()")` lets everyone in, and the envelope has no annotation arguments.
+        # `@PreAuthorize("permitAll()")` lets everyone in, and this envelope has no annotation text.
         "pre": ("unknown", None, "GET"), "own": ("unknown", None, "GET")}
     assert [(g["name"], g["kind"], g["file_path"], g["line"]) for g in _guards(plan)] == [
         ("RolesAllowed", "annotation", "A.java", 10)]
+
+
+def test_the_argument_of_preauthorize_and_secured_decides(spring_repo):
+    cases = {"role": ("PreAuthorize", """@PreAuthorize("hasRole('ADMIN')")""", "true"),
+             "open": ("PreAuthorize", """@PreAuthorize("permitAll()")""", "false"),
+             "anon": ("PreAuthorize", """@PreAuthorize("isAnonymous()")""", "false"),
+             "both": ("PreAuthorize", """@PreAuthorize("permitAll() or hasRole('X')")""", "unknown"),
+             "bean": ("PreAuthorize", """@PreAuthorize("@acl.check(#id)")""", "unknown"),
+             "auth": ("PreAuthorize", """@PreAuthorize("isAuthenticated()")""", "true"),
+             "sec": ("Secured", """@Secured("ROLE_ADMIN")""", "true"),
+             "plain": ("Secured", """@Secured({"SUPERVISOR", "TELLER"})""", "true"),
+             "secanon": ("Secured", """@Secured("IS_AUTHENTICATED_ANONYMOUSLY")""", "false"),
+             "bare": ("Secured", "@Secured", "unknown")}
+    e = Env()
+    for i, name in enumerate(cases, 1):
+        e.method(f"A.{name}", name, "A.java", i * 10)
+    e.annotations = {f"A.{name}": ["GetMapping", a] for name, (a, _, _) in cases.items()}
+    envelope = e.build()
+    envelope["method_annotation_text"] = {f"A.{name}": {a: text} for name, (a, text, _) in cases.items()}
+    plan = overlay.build_plan(joern_adapter.normalize(envelope, SID), envelope, profiles.GENERIC, str(spring_repo))
+    assert {name: _entry(plan, f"A.{name}")["guarded"] for name in cases} == {n: c[2] for n, c in cases.items()}
+    assert sorted(g["name"] for g in _guards(plan)) == ["PreAuthorize", "PreAuthorize", "Secured", "Secured"]
 
 
 # ─────────────────────────────── the plan as a whole ───────────────────────────────

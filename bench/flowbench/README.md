@@ -38,9 +38,10 @@ Each case is built as its own scan, `flowbench-<lang>-<pattern>`, and that scan 
 
 A case passes when every source, sink, flow and guard in it is right. `sanitized` is reported on its own.
 
-**Measured on 2026-12-31: 20 of 21 cases pass strictly.** A scan with the taint layer (`graph/taintflow.py`) is
-read through it: a source is a node with `reads_input`, a call or a parameter, and the flows are TaintFlows. The one
-failure is Java `guarded_route`: `@PreAuthorize` reads "unknown" (gap 10).
+**Measured on 2026-12-31: 21 of 21 cases pass strictly.** A scan with the taint layer (`graph/taintflow.py`) is
+read through it: a source is a node with `reads_input`, a call or a parameter, and the flows are TaintFlows. The
+last failure, Java `guarded_route`, passes since the argument of `@PreAuthorize` is read (it was 20 of 21 earlier
+the same day).
 
 Before the taint layer, on 2026-12-30, the same cases read through `is_source` and CandidateFlow gave 5 of 21
 strictly and 9 of 21 with either start (the first call that takes the input also counts, Krish's rule since
