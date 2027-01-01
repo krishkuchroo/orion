@@ -8,6 +8,10 @@ reading the code; anything that was not is marked "not confirmed".
 - **overlay only**: call roles, routes, guards or counts change; FLOWS_TO and the CandidateFlow set do not
 - **flows**: FLOWS_TO or the CandidateFlow set changes
 
+**2026-12-31:** the taint layer (`orion/graph/taintflow.py`, `docs/notes/taint-layer-2026-12-31.md`) answers gaps
+1 to 8 for the agent's tools, beside the frozen flows: the flow benchmark went from 5 to 20 of 21. FLOWS_TO and
+CandidateFlow are unchanged, so every gap below still stands for the lm and Claude engines.
+
 | # | gap | fix changes |
 |---|---|---|
 | 1 | A source is marked at the call that takes the input | open question |
@@ -109,7 +113,10 @@ reading the code; anything that was not is marked "not confirmed".
 
 ## Routes and guards
 
-### 10. Spring: `@PreAuthorize` and `@Secured` always read "unknown"
+### 10. Spring: `@PreAuthorize` and `@Secured` always read "unknown" (fixed 2026-12-31)
+- **Fixed:** the envelope carries the annotation's text (`method_annotation_text`) and
+  `overlay._annotation_standing` reads it: a role or authentication check is a guard, `permitAll()` is open, an
+  expression in neither set of words stays "unknown". `@PermitAll` is open too.
 - **Shows in:** flowbench `java/guarded_route`; guardbench spring. `@RolesAllowed` does give "true".
 - **Decided by:** `_UNREAD_ANNOTATIONS` and `_Routes._annotated` in `overlay.py`. The argument decides
   (`permitAll()` lets everyone in), and `_method_annotations` in `joern_adapter.py` passes on names only.

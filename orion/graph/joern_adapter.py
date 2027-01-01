@@ -369,6 +369,25 @@ def _method_annotations(g: dict, verts: dict) -> dict[str, list[str]]:
     return {full: sorted(names[full]) for full in sorted(names)}
 
 
+def _method_annotation_text(g: dict, verts: dict) -> dict[str, dict[str, str]]:
+    """Method FULL_NAME -> {annotation name: its source text}, for the same annotations `_method_annotations`
+    names: `{"PreAuthorize": "@PreAuthorize(\"hasRole('ADMIN')\")"}`. An annotation used twice keeps the
+    text that sorts first."""
+    texts: dict[str, dict[str, str]] = {}
+    for e in g.get("edges", []):
+        if e["label"] != "AST":
+            continue
+        method, child = verts.get(_unwrap(e["outV"])), verts.get(_unwrap(e["inV"]))
+        if method is None or child is None or method["label"] != "METHOD" or child["label"] != "ANNOTATION":
+            continue
+        full, name, code = _prop(method, "FULL_NAME"), _clean(_prop(child, "NAME")), _clean(_prop(child, "CODE"))
+        if full is None or name is None or code is None:
+            continue
+        had = texts.setdefault(full, {}).get(name)
+        texts[full][name] = code if had is None else min(had, code)
+    return {full: dict(sorted(texts[full].items())) for full in sorted(texts)}
+
+
 def project_graphson(graphson: dict, profile=None) -> dict:
     """Reduce a raw Joern GraphSON graph to the compact adapter-input envelope
     {"nodes": [{label,id,props{}}], "edges": [{label,out,in,out_label,in_label}]}, keeping only
@@ -426,7 +445,8 @@ def project_graphson(graphson: dict, profile=None) -> dict:
     })
     return {"nodes": nodes, "edges": edges, "entry_methods": entry_methods,
             "callback_sites": _callback_sites(g, verts),
-            "method_annotations": _method_annotations(g, verts)}
+            "method_annotations": _method_annotations(g, verts),
+            "method_annotation_text": _method_annotation_text(g, verts)}
 
 
 # ─────────────────────────────── normalize ───────────────────────────────
@@ -662,9 +682,9 @@ def _ensure_greadlink(env: dict) -> dict:
     return env
 
 
-def _run_export(cpg_bin: Path, export_dir: Path, env: dict, profile=None) -> dict:
+def _run_export(cpg_bin: Path, export_dir: Path, env: dict, profile=None, taint_out: dict | None = None) -> dict:
     """joern-export a cpg.bin to GraphSON and project it. Raises on failure (never a silent
-    empty graph)."""
+    empty graph). `taint_out`, when given, gets "tables": graph/taintflow.py's tables for the overlay."""
     if export_dir.exists():
         shutil.rmtree(export_dir)
     r = subprocess.run(
@@ -674,7 +694,12 @@ def _run_export(cpg_bin: Path, export_dir: Path, env: dict, profile=None) -> dic
     export_json = export_dir / "export.json"
     if r.returncode != 0 or not export_json.exists():
         raise RuntimeError(f"joern-export failed (rc={r.returncode}):\n{r.stdout}\n{r.stderr}")
-    return project_graphson(json.loads(export_json.read_text()), profile)
+    graph = json.loads(export_json.read_text())
+    envelope = project_graphson(graph, profile)
+    if taint_out is not None:
+        from . import taintflow      # imported here: taintflow imports this module
+        taint_out["tables"] = taintflow.tables_from_graph(graph, envelope["callback_sites"])
+    return envelope
 
 
 # Python project markers, in strong-signal order. Separate from the single-filename markers below
@@ -765,7 +790,8 @@ def ensure_cpg(repo_path: str | Path, language: str | None = None) -> Path:
     return out_cpg
 
 
-def export_repo(repo_path: str | Path, language: str | None = None, profile=None) -> dict:
+def export_repo(repo_path: str | Path, language: str | None = None, profile=None,
+                taint_out: dict | None = None) -> dict:
     """Produce the compact Joern envelope for `repo`. Reuses a prebuilt `cpg.bin` when present
     (joern-export only, ~3s — honest re-export, never a stale cached json); otherwise runs
     joern-parse then joern-export on the source. JVM-dependent; the pure normalizer above is not.
@@ -778,7 +804,7 @@ def export_repo(repo_path: str | Path, language: str | None = None, profile=None
     try:
         cpg_bin = repo / "cpg.bin"
         if cpg_bin.exists():
-            return _run_export(cpg_bin, tmp / "export", env, profile)
+            return _run_export(cpg_bin, tmp / "export", env, profile, taint_out)
 
         parse = _joern_bin("joern-parse")
         if not parse.exists():
@@ -790,7 +816,7 @@ def export_repo(repo_path: str | Path, language: str | None = None, profile=None
             capture_output=True, text=True, env=env)
         if r.returncode != 0 or not out_cpg.exists():
             raise RuntimeError(f"joern-parse failed (rc={r.returncode}):\n{r.stdout}\n{r.stderr}")
-        return _run_export(out_cpg, tmp / "export", env, profile)
+        return _run_export(out_cpg, tmp / "export", env, profile, taint_out)
     finally:
         # The 54MB GraphSON export is fully consumed into memory by _run_export; never leave the
         # temp workdir behind (a per-build leak fills the disk fast).

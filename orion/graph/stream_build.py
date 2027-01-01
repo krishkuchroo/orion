@@ -18,6 +18,7 @@ from typing import Optional
 from .joern_adapter import _joern_bin, _jvm_flags, _ensure_greadlink, project_graphson
 from . import joern_adapter as J    # Task 7 reuses the split entry-point test (_entry_method_ids_from)
 from . import taint_summary as T   # pass 2 threads summaries through this (T.build_summary / T.stitch)
+from . import taintflow            # the add-only taint layer: reads the summaries, changes none of them
 
 _SCRIPT = Path(__file__).parent / "joern_scripts" / "emit_segments.sc"
 
@@ -182,7 +183,7 @@ def _read_cursor(work) -> int:
 # rehydrated tables EQUAL the uninterrupted build's exactly.
 def _write_tables(work, next_line, nodes, edges, callee_edges, callgraph, method_fullname,
                   method_vertices, called, has_param, callback_fulls,
-                  callback_sites, method_annotations) -> None:
+                  callback_sites, method_annotations, annotation_text=None) -> None:
     # `next_line` (== last_line_index + 1) is folded INTO this payload so the cursor and the tables are
     # one file that always reflects the SAME set of completed batches: there is no window where a torn
     # write leaves the cursor pointing before or after the persisted nodes/edges. The write is atomic
@@ -202,6 +203,7 @@ def _write_tables(work, next_line, nodes, edges, callee_edges, callgraph, method
         "callback_fulls": sorted(callback_fulls),
         "callback_sites": callback_sites,
         "method_annotations": {k: sorted(v) for k, v in method_annotations.items()},
+        "method_annotation_text": annotation_text or {},
     }
     dest = Path(work) / "tables.json"
     tmp = Path(work) / "tables.json.tmp"
@@ -230,9 +232,14 @@ def _read_tables(work) -> tuple:
     )
 
 
+def _read_annotation_text(work) -> dict:
+    """The annotation texts of a resumed build; {} for a checkpoint written before they were kept."""
+    return json.loads((Path(work) / "tables.json").read_text()).get("method_annotation_text", {})
+
+
 def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
                    resume: bool = False, simulate_crash_after: Optional[int] = None,
-                   mem_stats_path: Optional[str] = None) -> dict:
+                   mem_stats_path: Optional[str] = None, taint_out: Optional[dict] = None) -> dict:
     """Assemble the SAME `{"nodes","edges","entry_methods","callback_sites","method_annotations"}`
     envelope `project_graphson` returns for the whole graph, but from the per-function stream. Two
     passes over `segments.jsonl`:
@@ -255,7 +262,11 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
     normalized node/edge batch), `driver_mb` (a fixed Neo4j-driver estimate) -- so the O(repo) terms
     are MEASURED, not assumed. All four are rough-but-honest `_approx_bytes` proxies. When it is None
     (the production default and what every existing test exercises) NO measurement runs and behavior
-    is byte-for-byte unchanged."""
+    is byte-for-byte unchanged.
+
+    `taint_out`, when given, receives `{"tables": {...}}`: where input is read and which calls a value reaches
+    (graph/taintflow.py), for the overlay's taint layer. It is computed from the same segments and never
+    touches the envelope or the summaries; None computes nothing."""
     work = Path(work); work.mkdir(parents=True, exist_ok=True)
     out = work / "segments.jsonl"
     if not (resume and out.exists()):
@@ -271,6 +282,7 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
     called: set = set(); has_param: set = set(); callback_fulls: set = set()
     callback_sites: list = []                    # overlay extra: real calls passing a function argument
     method_annotations = defaultdict(set)        # overlay extra: method FULL_NAME -> {annotation name}
+    annotation_text: dict = {}                   # overlay extra: method FULL_NAME -> {annotation name: text}
     # Resume (Task 9): reload the durable cursor + pass-1 state and CONTINUE accumulating from there.
     # dict update / set union are additive, so continuing the merge from the reloaded tables yields the
     # same result as an uninterrupted run. A fresh run seeds the FILE nodes from the preamble; a resumed
@@ -281,6 +293,7 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
         (nodes, edges, callee_edges, callgraph, method_fullname,
          method_vertices, called, has_param, callback_fulls,
          callback_sites, method_annotations) = _read_tables(work)
+        annotation_text = _read_annotation_text(work)
     else:
         for f in _read_preamble(str(out))["files"]:
             nodes.append({"label": "FILE", "id": f["id"], "props": {"NAME": f["properties"].get("NAME")}})
@@ -304,6 +317,8 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
             callback_sites.extend(proj["callback_sites"])
             for full, names in proj["method_annotations"].items():
                 method_annotations[full].update(names)
+            for full, texts in proj["method_annotation_text"].items():
+                annotation_text.setdefault(full, {}).update(texts)
             mid = seg["method_id"]
             method_fullname[mid] = _method_fullname(seg)
             method_vertices[mid] = next(v for v in seg["vertices"] if v["id"] == mid)
@@ -345,7 +360,7 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
         processed += len(batch)
         _write_tables(work, last_line_index + 1, nodes, edges, callee_edges, callgraph,
                       method_fullname, method_vertices, called, has_param, callback_fulls,
-                      callback_sites, method_annotations)
+                      callback_sites, method_annotations, annotation_text)
         if simulate_crash_after is not None and processed >= simulate_crash_after:
             raise SimulatedCrash(f"stop after {processed} segments (cursor at {last_line_index + 1})")
 
@@ -358,15 +373,27 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
 
     # ---- PASS 2: build_summary per segment WITH the closure seam + entry_taint ----
     summaries: dict = {}
+    taint_parts: list = []
     for i, seg in _iter_segments(str(out), 1):
         mid = seg["method_id"]
-        summaries[mid] = T.build_summary(mid, _seg_to_graphson(seg), src_names, entry_taint,
-                                         cross_rd=_seg_cross_rd(seg),
+        sub, cross = _seg_to_graphson(seg), _seg_cross_rd(seg)
+        summaries[mid] = T.build_summary(mid, sub, src_names, entry_taint,
+                                         cross_rd=cross,
                                          closure_targets=seg["closure_targets"])
         summaries[mid].callee_edges = callee_edges     # _callee_map reads this off any summary
+        if taint_out is not None:
+            taint_parts.append(taintflow.segment_tables(mid, sub, cross, seg["closure_targets"]))
     flows = T.stitch(summaries, dict(callgraph),
                      request_source_names=src_names, entrypoint_method_ids=entry_taint)
     edges.extend(flows)
+    if taint_out is not None:
+        passed = {full for site in callback_sites for full in site["method_refs"]}
+        roots = taintflow.root_functions(method_vertices, method_fullname, called, has_param, passed, callgraph)
+        by_full = {full: vid for vid, full in method_fullname.items() if full is not None}
+        handed = {site["call"]: {by_full[f] for f in site["method_refs"] if f in by_full}
+                  for site in callback_sites}
+        taint_out["tables"] = taintflow.merge_tables(taint_parts, callee_edges, roots,
+                                                     {call: mids for call, mids in handed.items() if mids})
 
     # ---- Task 10: measured peak-RSS breakdown (delta consumer F5), written iff a hook path is given ----
     # The batch (nodes+edges) is now at its resident PEAK -- fully assembled, still held before the
@@ -394,4 +421,5 @@ def build_envelope(cpg_bin: str, work, profile, *, queue_size: int = 64,
     # Sorted like project_graphson's, so neither depends on segment order.
     return {"nodes": nodes, "edges": edges, "entry_methods": entry_methods,
             "callback_sites": sorted(callback_sites, key=lambda s: s["call"]),
-            "method_annotations": {k: sorted(method_annotations[k]) for k in sorted(method_annotations)}}
+            "method_annotations": {k: sorted(method_annotations[k]) for k in sorted(method_annotations)},
+            "method_annotation_text": {k: dict(sorted(annotation_text[k].items())) for k in sorted(annotation_text)}}

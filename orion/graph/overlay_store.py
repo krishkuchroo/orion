@@ -29,10 +29,10 @@ if TYPE_CHECKING:
     from .overlay import OverlayPlan
 
 # `Finding` nodes are written by the scan engines, not by a plan; they are cleared and hidden with the rest.
-OVERLAY_LABELS: tuple[str, ...] = ("Guard", "Repo", "Folder", "Finding", "Route")
+OVERLAY_LABELS: tuple[str, ...] = ("Guard", "Repo", "Folder", "Finding", "Route", "TaintFlow")
 OVERLAY_KEYS: dict[str, tuple[str, ...]] = {label: ("scan_id", "uid") for label in OVERLAY_LABELS}
 OVERLAY_RELS: tuple[str, ...] = ("HAS_PARAM", "HAS_TEXT", "GUARDS", "STARTS_AT", "ENDS_AT", "STEP", "CONTAINS",
-                                 "ABOUT", "AT", "HANDLED_BY")
+                                 "ABOUT", "AT", "HANDLED_BY", "TAINTS")
 
 _ROLLED_UP = ("n_functions", "n_entry_points", "n_unguarded", "n_guard_unknown", "n_sources", "n_sinks", "n_flows",
               "n_routes", "n_routes_unguarded", "n_routes_guard_unknown", "sink_counts", "summary")
@@ -40,7 +40,8 @@ _ROLLED_UP = ("n_functions", "n_entry_points", "n_unguarded", "n_guard_unknown",
 # show up in get_schema and survive `clear`; tests/test_overlay_store.py compares both with a real plan.
 OVERLAY_PROPS: dict[str, tuple[str, ...]] = {
     "CpgMethod": ("line_end", "alias", *_ROLLED_UP),
-    "CpgCall": ("is_source", "sink_category", "sink_match", "is_sanitizer"),
+    "CpgCall": ("is_source", "sink_category", "sink_match", "is_sanitizer", "reads_input"),
+    "CpgParameter": ("reads_input", "line"),
     "CpgFile": _ROLLED_UP,
     "EntryPoint": ("http_method", "route", "guarded"),
     "CandidateFlow": ("sanitized", "guarded", "sink_match", "source_kind"),
@@ -49,7 +50,8 @@ OVERLAY_REL_PROPS: dict[str, tuple[str, ...]] = {"FLOWS_TO": ("provenance",)}
 
 # Overlay relationships that start at a base node. The others start at an overlay node and go with it.
 _FLOW_RELS = ("STARTS_AT", "ENDS_AT", "STEP")
-_RELS_FROM_BASE = {"CpgMethod": ("HAS_PARAM", "HAS_TEXT"), "CandidateFlow": _FLOW_RELS}
+_RELS_FROM_BASE = {"CpgMethod": ("HAS_PARAM", "HAS_TEXT"), "CandidateFlow": _FLOW_RELS,
+                   "CpgCall": ("TAINTS",), "CpgParameter": ("TAINTS",)}
 
 _log = logging.getLogger(__name__)
 
@@ -203,6 +205,7 @@ def write(plan: OverlayPlan) -> dict:
         w.props("CpgFile", "uid", plan.file_props)
         w.props("EntryPoint", "uid", plan.entry_props)
         w.props("CandidateFlow", "uid", plan.flow_props)
+        w.props("CpgParameter", "uid", plan.param_props)
         w.flows_to(plan.flows_to_props)
         w.nodes(plan.nodes)
         w.edges(plan.edges)

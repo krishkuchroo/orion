@@ -4,22 +4,22 @@ Read-only: MATCH, WITH, RETURN. No CALL, UNION or subqueries. Bound a repeated e
 Properties:
 CpgFile: file_path summary n_functions n_sinks n_flows n_routes
 CpgMethod: full_name (key) name alias file_path line line_end is_external n_sinks n_flows
-CpgCall: uid name code file_path line reachable_from_entry is_source is_sanitizer sink_category sink_match (name or text)
-CpgParameter: uid name
+CpgCall: uid name code file_path line reachable_from_entry reads_input is_source is_sanitizer sink_category sink_match (name or text)
+CpgParameter: uid name line reads_input
 EntryPoint: uid method_full_name route http_method guarded
-CandidateFlow: uid rank (3 is flow_id F3) source_uid sink_uid sink_category sink_match source_kind (tainted or entry) sanitized guarded
+TaintFlow: uid rank (3 is flow_id F3) source_uid source_kind (request, param or stored) source_file source_line sink_uid sink_category sanitized guarded
+CandidateFlow: uid rank source_uid sink_uid sink_category sink_match source_kind (tainted or entry) sanitized guarded
 Route: uid route http_method guarded file_path line
 Guard: uid name kind file_path line
 Repo: uid name summary n_functions n_sinks n_flows n_routes
 Folder: uid path summary n_functions n_sinks n_flows n_routes
 Finding: uid run_id n decision title reason cwe file function line
-sanitized is a boolean. guarded is a string: "true", "false" or "unknown".
-Edges:
+sanitized and reads_input are booleans. guarded is a string: "true", "false" or "unknown". reads_input marks where outside input enters. Edges:
 (CpgMethod)-[:CONTAINS_CALL]->(CpgCall), (CpgCall)-[:RESOLVES_TO]->(CpgMethod), (CpgCall)-[:FLOWS_TO]->(CpgCall)
 (CpgMethod)-[:DEFINED_IN]->(CpgFile), (CpgMethod)-[:HAS_PARAM]->(CpgParameter), (CpgMethod)-[:HAS_TEXT]->(Chunk)
 (EntryPoint)-[:ENTERS_AT]->(CpgMethod), (Route)-[:HANDLED_BY]->(CpgMethod)
 (Guard)-[:GUARDS]->(Route), (Guard)-[:GUARDS]->(EntryPoint)
-(CandidateFlow)-[:STARTS_AT]->(CpgCall), (CandidateFlow)-[:ENDS_AT]->(CpgCall)
-(CandidateFlow)-[:STEP]->(CpgCall), ordered by the edge's i
+(CpgCall)-[:TAINTS]->(CpgCall), (CpgParameter)-[:TAINTS]->(CpgCall): the value reaches an argument of that call
+(TaintFlow)-[:STARTS_AT]->(CpgCall), (TaintFlow)-[:ENDS_AT]->(CpgCall), (TaintFlow)-[:STEP]->(CpgCall), ordered by the edge's i; CandidateFlow has the same three
 (Repo)-[:CONTAINS]->(Folder), (Folder)-[:CONTAINS]->(Folder), (Folder)-[:CONTAINS]->(CpgFile)
 (Finding)-[:ABOUT]->(CandidateFlow), (Finding)-[:AT]->(CpgCall)

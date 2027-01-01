@@ -206,6 +206,7 @@ def build(repo_path: str, language: str | None = None,
     if profile is None:
         profile = profiles.select_profile(repo_path, display_language)
     t_build0 = time.monotonic()
+    taint: dict = {}        # filled by either build: graph/taintflow.py's tables, for the overlay
     # ---- incremental: parse only changed files (graph/incremental.py) ----
     incremental_extra: dict = {}
     if incremental and not stream and on_event is not None:
@@ -224,7 +225,7 @@ def build(repo_path: str, language: str | None = None,
             envelope, _ = _timed(
                 on_event, "consume (stream envelope)",
                 lambda: stream_build.build_envelope("", inc_work, profile, queue_size=queue_size, resume=True,
-                                                    mem_stats_path=mem_stats_path))
+                                                    mem_stats_path=mem_stats_path, taint_out=taint))
         finally:
             shutil.rmtree(inc_work, ignore_errors=True)
         incremental_extra = {"incremental": json.dumps(inc_stats, sort_keys=True)}    # the record takes scalars
@@ -242,10 +243,10 @@ def build(repo_path: str, language: str | None = None,
         envelope, _ = _timed(
             on_event, "consume (stream envelope)",
             lambda: stream_build.build_envelope(str(cpg_bin), work, profile, queue_size=queue_size,
-                                                mem_stats_path=mem_stats_path))
+                                                mem_stats_path=mem_stats_path, taint_out=taint))
     else:
         envelope, _ = _timed(on_event, "parse+export (legacy)",
-                             lambda: joern_adapter.export_repo(repo_path, frontend, profile))
+                             lambda: joern_adapter.export_repo(repo_path, frontend, profile, taint_out=taint))
     dependencies = deps.parse_dependencies(repo_path)
     batch, _ = _timed(
         on_event, "normalize",
@@ -306,6 +307,8 @@ def build(repo_path: str, language: str | None = None,
     except Exception as exc:  # noqa: BLE001 -- links are a convenience; the build goes on
         if on_event is not None:
             on_event(_event("build", "warn", detail=f"earlier findings were not linked to the new graph: {exc}"))
+    if taint.get("tables") is not None:
+        envelope["taint_tables"] = taint["tables"]      # an extra the overlay reads; `normalize` is already done
     make_plan = (lambda: overlay_plan.build_plan(batch, envelope, profile, repo_path)) if overlay else None
     overlay_status, overlay_mismatches = _write_overlay(scan_id, make_plan, on_event)
     counts = _record_counts(summary, reachability=reach, centrality=cent, pathfind=flows)

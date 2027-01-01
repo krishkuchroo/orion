@@ -235,13 +235,15 @@ def test_the_schema_card_matches_the_code():
     edges = set(re.findall(r"\((\w+)\)-\[:(\w+)\]->\((\w+)\)", card))
     emitted = {(a, t, b) for t, a, b in re.findall(
         r'emit_edge\("(\w+)", "(\w+)", \{[^}]*\}, "(\w+)"', _src("joern_adapter.py", "overlay.py"))}
-    other = {("CandidateFlow", t, "CpgCall") for t in ("STARTS_AT", "ENDS_AT", "STEP")} | {
+    other = {(flow, t, "CpgCall") for t in ("STARTS_AT", "ENDS_AT", "STEP") for flow in ("CandidateFlow", "TaintFlow")} | {
+        ("CpgCall", "TAINTS", "CpgCall"), ("CpgParameter", "TAINTS", "CpgCall"),
         ("Guard", "GUARDS", "Route"), ("Guard", "GUARDS", "EntryPoint"), ("Repo", "CONTAINS", "Folder"),
         ("Folder", "CONTAINS", "Folder"), ("Finding", "ABOUT", "CandidateFlow"), ("Finding", "AT", "CpgCall"),
         ("CpgMethod", "HAS_TEXT", "Chunk")}
     assert edges <= emitted | other
     assert {t for _, t, _ in edges} >= set(overlay_store.OVERLAY_RELS)
-    source = _src("joern_adapter.py", "overlay.py", "pathfind.py", "reachability.py", "findings_store.py")
+    source = _src("joern_adapter.py", "overlay.py", "pathfind.py", "reachability.py", "findings_store.py",
+                  "taintflow.py")
     lines = {m[1]: m[2] for m in re.finditer(r"^(\w+): ([a-z].*)$", card, re.M)}
     assert set(lines) >= {"CpgCall", "CpgMethod", "CandidateFlow", "EntryPoint", *overlay_store.OVERLAY_LABELS}
     for label, props in lines.items():

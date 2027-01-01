@@ -95,3 +95,20 @@ What this does and does not show:
 - Files Joern ignores (for NodeGoat: `Gruntfile.js`, the test folders) are remembered as empty entries, so
   they are not parsed again.
 - A moved file is treated as a deleted file plus a new file, not as a reason for a full rebuild.
+
+## Looked at again on 2026-12-31: it stays off
+
+Asked to make the per-file build accurate. Not done, and no code changed, because no version of it can be shown to
+equal a whole-repo build:
+
+- A lone file gets different callee names because Joern's resolution is whole-program (above). Parsing the changed
+  file together with its neighbours would help only if every file that can change a name is in view: what it
+  imports, what imports it (`app` in `routes/index.js` gets its type from `server.js`), and theirs in turn. For an
+  application that is nearly the whole repo, so little parsing is saved; a smaller neighbourhood is a guess.
+- There is no cheap check, after a partial parse, that the names are the whole-repo names: only the whole parse
+  says so.
+
+What is accurate and already works: a repo with no changed file is rebuilt from the cache (0.3 s and 1.6 s above).
+Where the time of a full build goes on a large repo (parse, data flow, the Python consumer, the database write) has
+not been measured; that measurement should come before any more work here, because only the parse can be made
+per-file.

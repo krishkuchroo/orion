@@ -149,6 +149,45 @@ SQL_SINK_HINTS: tuple[str, ...] = (
     "$queryRawUnsafe", "$executeRawUnsafe",
 )
 
+# Calls that run a command. "exec", "system" and "spawn" are in the profiles already.
+COMMAND_SINK_HINTS: tuple[str, ...] = (
+    "subprocess.run", "subprocess.call", "subprocess.Popen", "subprocess.check_output", "subprocess.check_call",
+    "os.popen", "execSync", "execFile", "execFileSync", "spawnSync",
+)
+
+# Sinks the role vocabulary knows beyond LM_SINK_HINTS (which the lm profile's CandidateFlows are built on, so
+# it is not changed). A capitalised hint also matches the type a method belongs to: `new File(p)`,
+# `builder.parse(xml)` on a DocumentBuilder.
+ROLE_SINK_HINTS: dict[str, tuple[str, ...]] = {
+    "path": ("File", "FileOutputStream", "FileReader", "FileWriter", "RandomAccessFile", "Files", "FilePath",
+             "writeFile", "writeFileSync", "readFileSync", "createWriteStream", "unlink", "unlinkSync", "mkdir",
+             "mkdirSync", "rmdir", "readdir", "readdirSync", "stat", "statSync", "lstat", "symlink", "rename",
+             "os.remove", "os.unlink", "shutil.rmtree", "shutil.copy", "send_file", "send_from_directory",
+             "extract", "extractall"),
+    "xxe": ("Unmarshaller", "unmarshal", "SAXBuilder", "SAXReader", "TransformerFactory", "SchemaFactory",
+            "XMLStreamReader", "parseString", "XmlSlurper", "XmlParser", "Digester"),
+    "ssrf": ("URL", "urllib.request.urlopen", "requests.request", "http.request", "https.request", "https.get",
+             "got", "superagent", "RestTemplate", "WebClient", "OkHttpClient"),
+    "deserialize": ("pickle.load", "yaml.unsafe_load", "XMLDecoder", "XStream", "fromXML", "readUnshared",
+                    "jsonpickle.decode", "dill.loads"),
+    "template": ("render_template_string", "Template", "compile", "renderString"),
+}
+
+# Calls whose result was stored or sent by someone else (second-order input): a database row, another service's
+# answer, a file, the environment. The taint layer starts "stored" flows there, ranked after the others. Only
+# names that say what they read: `get`, `find` and `query` are left out, unless the call also names the store:
+# "mongo~find" is a call named `find` whose full name or text has "mongo" in it.
+STORED_SOURCE_HINTS: tuple[str, ...] = (
+    "fetchone", "fetchall", "fetchmany", "findOne", "findById", "findByPk", "find_one", "getResultList",
+    "getSingleResult", "executeQuery", "queryForObject", "queryForList", "queryForMap", "ResultSet",
+    "requests.get", "requests.post", "urlopen", "axios.get", "axios.post", "fetch", "getForObject",
+    "getForEntity", "readEntity", "getInputStream",
+    "readFile", "readFileSync", "read_text", "readlines", "readLine", "readAllBytes", "readAllLines", "readString",
+    "getenv", "System.getenv",
+    "mongo~find", "mongo~aggregate", "mongo~distinct", "collection~find", "collection~aggregate",
+    "redis~get", "redis~hget", "redis~hgetall", "redis~lrange", "dynamo~get_item", "dynamo~scan", "dynamo~query",
+)
+
 _SANITIZER_HINTS: tuple[str, ...] = (
     "escape", "sanitize", "encodeURIComponent", "parseInt", "Number(", "validator.",
     "bleach.clean", "html.escape", "quote(", "PreparedStatement", "parameterize",
@@ -168,6 +207,7 @@ class RoleVocab:
     sink_hints: dict[str, tuple[str, ...]]
     sanitizer_hints: tuple[str, ...]
     packs: tuple[GuardPack, ...]
+    stored_hints: tuple[str, ...] = STORED_SOURCE_HINTS
 
 
 _EXPRESS_PACK = GuardPack(
@@ -271,11 +311,17 @@ def detect_packs(repo_path: str | Path) -> tuple[GuardPack, ...]:
 
 def role_vocab(profile: Profile, repo_path: str | Path) -> RoleVocab:
     """The profile's sinks widened with the LM, generic and SQL categories, plus sanitizer hints and
-    the repo's guard packs. The profile wins a clash, except "sql", which is a union for every
-    profile: its own hints first, then the rest of SQL_SINK_HINTS."""
+    the repo's guard packs. The profile wins a clash, except "sql" and "code_exec", which are unions for
+    every profile: its own hints first, then the rest of SQL_SINK_HINTS, or of the generic profile's and
+    COMMAND_SINK_HINTS."""
     sql = tuple(dict.fromkeys((*profile.sink_hints.get("sql", ()), *SQL_SINK_HINTS)))
+    code_exec = tuple(dict.fromkeys((*profile.sink_hints.get("code_exec", ()),
+                                     *GENERIC.sink_hints["code_exec"], *COMMAND_SINK_HINTS)))
+    base = {**LM_SINK_HINTS, **GENERIC.sink_hints, **profile.sink_hints, "sql": sql, "code_exec": code_exec}
+    for category, more in ROLE_SINK_HINTS.items():
+        base[category] = tuple(dict.fromkeys((*base.get(category, ()), *more)))
     return RoleVocab(
-        sink_hints={**LM_SINK_HINTS, **GENERIC.sink_hints, **profile.sink_hints, "sql": sql},
+        sink_hints=base,
         sanitizer_hints=_SANITIZER_HINTS,
         packs=detect_packs(repo_path),
     )

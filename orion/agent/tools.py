@@ -247,17 +247,28 @@ def _sinks(ctx: ToolContext, a: dict) -> dict:
              f"ORDER BY {_SEVERITY} DESC, reachable DESC, file, line, c.column, uid", a["limit"]))
 
 
+def _flow_label(ctx: ToolContext) -> str:
+    """The flow layer this scan's flow tools read: TaintFlow when the build wrote the taint layer (it marks the
+    Repo node), else CandidateFlow. One scan never mixes the two, so a flow_id means one thing."""
+    rows, _ = _query(ctx, f"MATCH (r:Repo {_S}) RETURN coalesce(r.taint_layer, false) AS taint", 1)
+    return "TaintFlow" if rows and rows[0]["taint"] else "CandidateFlow"
+
+
 def _flow_rows(ctx: ToolContext, limit: int, *conditions: str | None) -> tuple[list[dict], bool]:
+    # A TaintFlow starts at a call or at a parameter, and keeps where on itself; a CandidateFlow starts at a call.
     rows, more = _query(
-        ctx, f"MATCH (f:CandidateFlow {_S}) {_where(*conditions)}"
+        ctx, f"MATCH (f:{_flow_label(ctx)} {_S}) {_where(*conditions)}"
              f"OPTIONAL MATCH (f)-[:STARTS_AT]->(a:CpgCall {_S}) OPTIONAL MATCH (f)-[:ENDS_AT]->(z:CpgCall {_S}) "
              "RETURN f.rank AS rank, f.sink_category AS category, f.source_kind AS source_kind, "
              "f.sanitized AS sanitized, f.guarded AS guarded, f.sink_match AS sink_match, "
-             "f.source_uid AS source_uid, f.sink_uid AS sink_uid, a.file_path AS source_file, a.line AS source_line, "
+             "f.source_uid AS source_uid, f.sink_uid AS sink_uid, "
+             "coalesce(f.source_file, a.file_path) AS source_file, coalesce(f.source_line, a.line) AS source_line, "
+             "f.source_name AS source_code, "
              "z.file_path AS sink_file, z.line AS sink_line, z.code AS sink_code ORDER BY rank", limit)
     same = ("rank", "category", "source_kind", "sanitized", "guarded", "sink_match", "source_uid", "sink_uid")
     return [{"flow_id": f"F{r['rank']}", **{k: r[k] for k in same},
-             "source": {"file": r["source_file"], "line": r["source_line"]},
+             "source": {"file": r["source_file"], "line": r["source_line"],
+                        **({"code": r["source_code"]} if r.get("source_code") is not None else {})},
              "sink": {"file": r["sink_file"], "line": r["sink_line"], "code": r["sink_code"]}} for r in rows], more
 
 
@@ -285,12 +296,12 @@ def _flow(ctx: ToolContext, a: dict) -> dict:
     rank = f"f.rank = {int(flow_id[1:])}"
     rows, _ = _flow_rows(ctx, 1, rank)
     if not rows:
-        span = _query(ctx, f"MATCH (f:CandidateFlow {_S}) RETURN min(f.rank) AS low, max(f.rank) AS high")[0]
+        span = _query(ctx, f"MATCH (f:{_flow_label(ctx)} {_S}) RETURN min(f.rank) AS low, max(f.rank) AS high")[0]
         if not span or span[0]["low"] is None:
             raise _ToolError(f"no flow {flow_id}: this scan has no flows")
         raise _ToolError(f"no flow {flow_id}: this scan has F{span[0]['low']} to F{span[0]['high']}")
     steps, _ = _query(
-        ctx, f"MATCH (f:CandidateFlow {_S})-[s:STEP]->(c:CpgCall {_S}) WHERE {rank} "
+        ctx, f"MATCH (f:{_flow_label(ctx)} {_S})-[s:STEP]->(c:CpgCall {_S}) WHERE {rank} "
              f"OPTIONAL MATCH (m:CpgMethod {_S})-[:CONTAINS_CALL]->(c) "
              "WITH s, c, min(m.full_name) AS function "
              "RETURN s.i AS i, c.uid AS uid, c.file_path AS file, function, c.line AS line, c.code AS code, "
@@ -298,13 +309,35 @@ def _flow(ctx: ToolContext, a: dict) -> dict:
     if not steps:
         raise _ToolError(f"the steps of {flow_id} are missing; rebuild the scan with: orion scan <repo>")
     last, function = steps[-1]["i"], steps[0]["function"]
+    # A flow that starts at a parameter: the parameter is the source (it is in `source`), its function is where
+    # the flow starts, and step 0 is only the first call that takes the value.
+    from_param = rows[0]["source_kind"] == "param"
+    if from_param:
+        home, _ = _query(ctx, f"MATCH (f:{_flow_label(ctx)} {_S}) WHERE {rank} RETURN f.source_function AS function", 1)
+        function = home[0]["function"] if home and home[0]["function"] is not None else function
+    # A TaintFlow knows the lines the value was on before each step (assignments and expressions, which are
+    # not calls and so not steps). A CandidateFlow has none.
+    kept, _ = _query(ctx, f"MATCH (f:{_flow_label(ctx)} {_S}) WHERE {rank} RETURN f.path_lines AS lines", 1)
+    try:
+        via = json.loads(kept[0]["lines"]) if kept and isinstance(kept[0].get("lines"), str) else []
+    except ValueError:
+        via = []
     entry: list[dict] = []
     if function is not None:
         entry = (_routes(ctx, _MAX_LIMIT, function=function)[0]
                  or _entries(ctx, _MAX_LIMIT, function=function)[0])
+
+    def role(step: dict) -> str:
+        found = _role(step, last)
+        if from_param and found == "source":
+            return "sanitizer" if step["is_sanitizer"] else "step"
+        return found
+
     return {**rows[0],
-            "steps": [{"i": s["i"], "uid": s["uid"], "role": _role(s, last), "file": s["file"],
-                       "function": s["function"], "line": s["line"], "code": s["code"]} for s in steps],
+            "steps": [{"i": s["i"], "uid": s["uid"], "role": role(s), "file": s["file"],
+                       "function": s["function"], "line": s["line"], "code": s["code"],
+                       **({"via_lines": via[n]} if n < len(via) and via[n] else {})}
+                      for n, s in enumerate(steps)],
             "entry": entry, "guards": sorted({g for e in entry for g in e["guards"]})}
 
 
