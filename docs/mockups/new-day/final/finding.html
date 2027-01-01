@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finding - Orion (mockup)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <a class="brand" href="findings.html"><span class="mark">O</span>Orion</a>
+    <a class="repo" href="connect.html"><b>apiserver<svg class="ic " width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 6 4.5 4.5L12.5 6"/></svg></b><span>b04d089, Go</span></a>
+    <nav class="nav" aria-label="Sections"><a href="findings.html" aria-current="page"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.1M2.5 8h.1M2.5 12h.1"/></svg>Findings<span class="n">8</span></a><a href="ask.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5V3.5Z"/></svg>Ask<span class="n"></span></a><a href="graph.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3.5" cy="8" r="1.7"/><circle cx="12.5" cy="3.8" r="1.7"/><circle cx="12.5" cy="12.2" r="1.7"/><path d="m5 7.3 6-2.8M5 8.7l6 2.8"/></svg>Graph<span class="n"></span></a><a href="review.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4" cy="3.8" r="1.6"/><circle cx="4" cy="12.2" r="1.6"/><circle cx="12" cy="12.2" r="1.6"/><path d="M4 5.4v5.2M12 10.6V7.5c0-1.6-1-2.6-2.6-2.6H8"/></svg>Review<span class="n"></span></a><a href="settings.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.1"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2"/></svg>Settings<span class="n"></span></a><hr><a href="connect.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.500V8l2.400 1.600"/></svg>All runs</a></nav>
+    <div class="bot">
+      <a class="modelc" href="settings.html"><small><i class="dot"></i>Local model</small><b>qwen3.5-4b-4bit-local</b></a>
+      <a class="btn" href="connect.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>Scan a repo</a>
+    </div>
+  </aside>
+  <div class="col">
+    <main class="main"><nav class="bc" aria-label="Breadcrumb"><a href="findings.html">Findings</a><svg class="ic " width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg><span>Finding 1 of 8</span></nav>
+    <section class="panel">
+      <div class="pt">
+        <span class="sev"><svg class="ic " width="22" height="22" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4.1c0 3.2 2.2 5.7 5.5 6.8 3.3-1.1 5.5-3.6 5.5-6.8V3.6L8 1.5Z"/><path d="M8 5.2v3.3M8 10.6v.1"/></svg></span>
+        <div><h1>TLS client config for the egress selector sets no minimum version</h1><div class="under"><span class="tag c">Confirmed</span><span>Confidence low</span><span>CWE not recorded</span></div></div>
+        <span class="sp"></span>
+        <div class="swt"><a href="#" aria-current="true">Data flow</a><a href="#">Full reasoning</a></div>
+      </div>
+      <div class="split">
+        <div class="left">
+          <p class="sent">The TLS settings passed into <span class="s">getTLSConfig</span> end up in <span class="k">tls.Config</span>, which is returned with <span class="m">no minimum version</span> set.</p>
+          <div class="wrong"><h2><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2 1.800 13h12.400L8 2Z"/><path d="M8 6.500v3M8 11.400v.1"/></svg>What is wrong</h2><p>The struct on lines 300 to 304 sets Certificates, RootCAs and ServerName and stops there. Nothing sets MinVersion.</p></div>
+          <div class="dfh"><h2>Data flow</h2><span>3 steps in 1 file</span></div>
+          <div class="dff"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 1.8h5l3 3v9.4H4V1.8Z"/><path d="M9 1.8v3h3"/></svg>egress_selector.go<span>3 steps</span></div>
+          <ol class="df"><li class="source"><span class="n source">1</span><span class="at">262</span><code>t *apiserver.TLSConfig</code><span class="lb"><b>Source.</b> TLS settings come in here</span></li><li class="step"><span class="n step">2</span><span class="at">281</span><code>clientCerts</code><span class="lb"><b>Step.</b> Client certificate is loaded from them</span></li><li class="sink"><span class="n sink">3</span><span class="at">300</span><code>&amp;tls.Config{</code><span class="lb"><b>Sink.</b> The config is built and returned here</span></li><li class="gapr"><span class="n gapn">!</span><span class="at">300</span><code>MinVersion</code><span class="lb"><b>Missing.</b> Lines 300 to 304 never set it</span></li></ol>
+          <div class="vn">
+            <h2><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m5.4 8.2 1.8 1.8 3.4-3.8"/></svg>Why the verifier confirmed it</h2>
+            <p>egress_selector.go:300 builds a tls.Config with only Certificates, RootCAs and ServerName and no MinVersion field. By contrast secure_serving.go:46 sets MinVersion: tls.VersionTLS12 with a comment about POODLE, BEAST and RC4. go.mod asks for Go 1.27, where the default floor is already TLS 1.2, so this is a hardening gap and not an active exploit.</p>
+            <dl><div><dt>Confidence</dt><dd>Low</dd></div><div><dt>Checked by</dt><dd>Separate verifier</dd></div></dl>
+          </div>
+        </div>
+        <div class="right2" aria-label="Code">
+          <div class="cf"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 1.8h5l3 3v9.4H4V1.8Z"/><path d="M9 1.8v3h3"/></svg><span><span class="dir">pkg/server/egressselector/</span><span class="fn">egress_selector.go</span></span><span class="r">415 lines</span></div>
+          <div class="legend"><span><i class="sw" style="background:var(--src)"></i>Source</span><span><i class="sw" style="background:var(--mid)"></i>Step on the way</span><span><i class="sw" style="background:var(--sink)"></i>Sink</span><span><i class="sw" style="background:var(--gap)"></i>Where the check is missing</span></div>
+          <div class="cb"><div class="note source">Source <span>TLS settings come in here</span></div><div class="ln source"><span class="no">262</span><span class="n source mk">1</span><span class="src">func (u *udsGRPCConnector) getTLSConfig(<mark>t *apiserver.TLSConfig</mark>)</span></div><div class="gapl">18 lines not shown</div><div class="note step">Step <span>Client certificate is loaded from them</span></div><div class="ln step"><span class="no">281</span><span class="n step mk">2</span><span class="src">	<mark>clientCerts</mark>, err := tls.LoadX509KeyPair(clientCert, clientKey)</span></div><div class="gapl">10 lines not shown</div><div class="ln "><span class="no">292</span><span class="src">		ok := certPool.AppendCertsFromPEM(certBytes)</span></div><div class="ln "><span class="no">293</span><span class="src">		if !ok {</span></div><div class="ln "><span class="no">294</span><span class="src">			return nil, fmt.Errorf(&quot;failed to append CA cert to the cert pool&quot;)</span></div><div class="ln "><span class="no">295</span><span class="src">		}</span></div><div class="ln "><span class="no">296</span><span class="src">	} else {</span></div><div class="ln "><span class="no">297</span><span class="src">		// Use host&#x27;s root CA set instead of providing our own</span></div><div class="ln "><span class="no">298</span><span class="src">		certPool = nil</span></div><div class="ln "><span class="no">299</span><span class="src">	}</span></div><div class="note sink">Sink <span>The config is built and returned here</span></div><div class="ln sink"><span class="no">300</span><span class="n sink mk">3</span><span class="src">	return <mark>&amp;tls.Config{</mark></span></div><div class="ln inb"><span class="no">301</span><span class="src">		Certificates: []tls.Certificate{clientCerts},</span></div><div class="ln inb"><span class="no">302</span><span class="src">		RootCAs:      certPool,</span></div><div class="ln inb"><span class="no">303</span><span class="src">		ServerName:   t.TLSServerName,</span></div><div class="ln inb"><span class="no">304</span><span class="src">	}, nil</span></div><div class="note gapn"><span class="n gapn mk">!</span><div>Missing here <span>No MinVersion field among these three. secure_serving.go:46 sets MinVersion: tls.VersionTLS12.</span></div></div><div class="ln "><span class="no">305</span><span class="src">}</span></div></div>
+        </div>
+      </div>
+      <div class="pb"><a class="btn" href="#">Previous</a><a class="btn" href="#">Next</a><span class="sp"></span><a class="btn" href="graph.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3.5" cy="8" r="1.7"/><circle cx="12.5" cy="3.8" r="1.7"/><circle cx="12.5" cy="12.2" r="1.7"/><path d="m5 7.3 6-2.8M5 8.7l6 2.8"/></svg>Open in Graph</a></div>
+    </section>
+      <p class="mocknote">Mockup. Example content; nothing here is wired up. <a href="../index.html">All seven screens</a></p>
+    </main>
+    <div class="dock" role="region" aria-label="Ask"><div class="dock-in">
+      <div class="dock-row"><span class="ctx"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5V3.5Z"/></svg>Finding 1</span><span class="field">Ask about this finding</span>
+        <span class="hint"><span class="dot" style="display:inline-block;margin-right:8px"></span>Local model, nothing leaves this machine</span>
+        <a class="btn pri" href="ask.html"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M3.500 7.500 8 3l4.500 4.500"/></svg>Ask</a></div>
+      <div class="sugg"><a href="ask.html">Why was this confirmed?</a><a href="ask.html">Can a request reach line 300?</a><a href="ask.html">How would I fix it?</a></div>
+    </div></div>
+  </div>
+</div>
+</body>
+</html>

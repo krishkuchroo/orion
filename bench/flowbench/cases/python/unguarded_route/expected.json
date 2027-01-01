@@ -1,0 +1,14 @@
+{
+  "status": "draft",
+  "pattern": "unguarded_route",
+  "note": "The route has no guard, and there is no app-wide check.",
+  "sources": [],
+  "sinks": [],
+  "flows": [],
+  "entry_points": [
+    {
+      "function": "list_users",
+      "guarded": "false"
+    }
+  ]
+}

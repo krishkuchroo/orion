@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review - Orion (mockup)</title>
+<link rel="stylesheet" href="mock.css">
+<script>
+  // Mockup only: ?theme=dark or ?theme=light forces a theme; otherwise the system setting is followed.
+  var t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.theme = t;
+</script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <a class="brand" href="index.html">Orion</a>
+    <div class="repo"><span class="repo-name">apiserver</span><span class="repo-meta">@ b04d089 &middot; Go &middot; scanned 20 Sep 2026</span></div>
+    <div class="topbar-right">
+      <a class="model-badge" href="settings.html" title="qwen3.5-4b-4bit-local"><span>Local: qwen3.5-4b-4bit-local</span></a>
+      <a class="btn primary" href="connect.html">Scan a repo</a>
+    </div>
+  </header>
+  <nav class="sidebar" aria-label="Sections">
+    <div class="sidebar-inner">
+      <ul class="nav"><li><a href="findings.html">Findings</a></li><li><a href="ask.html">Ask</a></li><li><a href="graph.html">Graph</a></li><li><a href="review.html" aria-current="page">Review</a></li><li><a href="settings.html">Settings</a></li></ul>
+      <div class="nav-sep"></div>
+      <ul class="nav"><li><a href="connect.html">All runs</a></li></ul>
+    </div>
+  </nav>
+  <main class="main">
+    <div class="page">
+
+      <a class="back" href="#">&larr; All reviews</a>
+      <div class="page-head">
+        <div><h1>Review of feature/export</h1><p class="lede">What changed for security between two commits of shop-api.</p></div>
+      </div>
+      <div class="card pad">
+        <dl class="kv">
+          <dt>Base</dt><dd><b>main</b> <span class="chip">1a2b3c4</span></dd>
+          <dt>Head</dt><dd><b>feature/export</b> <span class="chip">9f8e7d6</span></dd>
+          <dt>Reviewed</dt><dd>30 Dec 2026, 10:15 &middot; 3 files parsed, 120 from cache, 12.4 s</dd>
+          <dt>Explanations</dt><dd>Local: qwen3.5-4b-4bit-local</dd>
+        </dl>
+      </div>
+      <div class="card counts" style="margin-top:16px">
+        <span class="count"><b>4</b> changes</span>
+        <span class="count CONFIRM"><b>1</b> new data flow to a sink</span>
+        <span class="count CONFIRM"><b>1</b> entry point without a guard</span>
+        <span class="count"><b>1</b> guard removed</span>
+        <span class="count"><b>1</b> new sink</span>
+      </div>
+      <ol class="card rows">
+        <li><div class="row"><span><span class="tag high">High</span></span><span>
+          <span class="row-title clamp-2">Request query reaches child_process.exec in the export route</span>
+          <span class="row-meta"><span class="muted">New data flow to a sink</span><span class="chip">routes/export.js:42</span></span>
+          <span class="row-why">The new handler passes req.query.format into a shell command without cleaning it. Anyone who can call the route can run commands.</span></span></div></li>
+        <li><div class="row"><span><span class="tag high">High</span></span><span>
+          <span class="row-title clamp-2">GET /export is registered with no middleware</span>
+          <span class="row-meta"><span class="muted">Entry point without a guard</span><span class="chip">routes/index.js:88</span></span>
+          <span class="row-why">Every other route in this file goes through isLoggedIn. This one does not.</span></span></div></li>
+        <li><div class="row"><span><span class="tag medium">Medium</span></span><span>
+          <span class="row-title clamp-2">isAdmin no longer protects POST /users/:id/role</span>
+          <span class="row-meta"><span class="muted">Guard removed</span><span class="chip">routes/admin.js:17</span></span>
+          <span class="row-why">No explanation: no model was configured</span></span></div></li>
+        <li><div class="row"><span><span class="tag low">Low</span></span><span>
+          <span class="row-title clamp-2">fs.writeFile added in the report builder</span>
+          <span class="row-meta"><span class="muted">New sink</span><span class="chip">lib/report.js:63</span></span>
+          <span class="row-why">The path comes from a constant, so nothing from a request reaches it yet.</span></span></div></li>
+      </ol>
+      <p class="help">With no reviews yet, this screen shows the command to make one: <code>orion review --base &lt;ref&gt; --head &lt;ref&gt;</code></p>
+
+    </div>
+    <p class="mock-note">Mockup. Add <code>?theme=dark</code> or <code>?theme=light</code> to the address to force a theme. <a href="index.html">All mockups</a></p>
+  </main>
+</div>
+</body>
+</html>

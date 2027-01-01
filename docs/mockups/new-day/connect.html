@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scan a repo - Orion (mockup)</title>
+<link rel="stylesheet" href="mock.css">
+<script>
+  // Mockup only: ?theme=dark or ?theme=light forces a theme; otherwise the system setting is followed.
+  var t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.theme = t;
+</script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <a class="brand" href="index.html">Orion</a>
+    <div class="repo"><span class="repo-name">apiserver</span><span class="repo-meta">@ b04d089 &middot; Go &middot; scanned 20 Sep 2026</span></div>
+    <div class="topbar-right">
+      <a class="model-badge" href="settings.html" title="qwen3.5-4b-4bit-local"><span>Local: qwen3.5-4b-4bit-local</span></a>
+      <a class="scan-pill" href="connect.html"><span class="dot running"></span>Scanning NodeGoat</a>
+    </div>
+  </header>
+  <nav class="sidebar" aria-label="Sections">
+    <div class="sidebar-inner">
+      <ul class="nav"><li><a href="findings.html">Findings</a></li><li><a href="ask.html">Ask</a></li><li><a href="graph.html">Graph</a></li><li><a href="review.html">Review</a></li><li><a href="settings.html">Settings</a></li></ul>
+      <div class="nav-sep"></div>
+      <ul class="nav"><li><a href="connect.html" aria-current="page">All runs</a></li></ul>
+    </div>
+  </nav>
+  <main class="main">
+    <div class="page">
+
+      <div class="page-head"><div><h1>Scan a repo</h1><p class="lede">Point Orion at a folder on this machine or a git address.</p></div></div>
+      <div class="card pad">
+        <div class="field">
+          <label for="repo">Folder path or git URL</label>
+          <div class="input-row"><input id="repo" class="input mono" value="~/code/NodeGoat"><button class="btn">Check</button></div>
+          <p class="help">Detected: <b>JavaScript</b> (package.json) &middot; 114 source files</p>
+        </div>
+        <div class="section">
+          <p class="field-label">How to scan</p>
+          <div class="options">
+            <label class="option"><input type="radio" name="engine" checked><span><b>Claude agents</b>Finds and then verifies each lead. Uses your Claude subscription.</span></label>
+            <label class="option off"><input type="radio" name="engine" disabled><span><b>Local model</b>Not available: model not found at models/orion-lm</span></label>
+          </div>
+        </div>
+        <div class="section"><button class="btn primary">Start scan</button></div>
+      </div>
+      <section class="section">
+        <h2>Scan in progress: NodeGoat</h2>
+        <div class="card">
+          <ol class="phases">
+            <li><span class="dot done"></span><span class="phase-name">Build graph</span><span class="clip muted">persist: 18,204 nodes, 41,377 edges</span><span class="phase-state">Done &middot; 1 min 12 s</span></li>
+            <li><span class="dot running"></span><span class="phase-name">Find leads</span><span class="clip muted">shape B: querying sinks reachable from an entry point</span><span class="phase-state">Running</span></li>
+            <li><span class="dot"></span><span class="phase-name">Verify</span><span class="clip muted"></span><span class="phase-state">Waiting</span></li>
+            <li><span class="dot"></span><span class="phase-name">Report</span><span class="clip muted"></span><span class="phase-state">Waiting</span></li>
+          </ol>
+        </div>
+        <div class="notice warn" style="margin-top:16px"><span>The security overlay could not be built, so Graph and Ask will be limited for this run. The scan itself continues.</span></div>
+        <p style="margin-top:16px"><button class="btn danger">Stop scan</button></p>
+      </section>
+      <section class="section">
+        <h2>Recent runs</h2>
+        <ul class="card rows">
+          <li><a class="row plain" href="findings.html"><span><span class="row-title">apiserver</span><span class="row-meta muted small">Go &middot; Claude agents &middot; 20 Sep 2026 &middot; example</span></span><span class="muted">5 confirmed &middot; 3 rejected</span></a></li>
+          <li><a class="row plain" href="findings.html"><span><span class="row-title">apex</span><span class="row-meta muted small">Language not recorded &middot; example</span></span><span class="muted">2 confirmed &middot; 1 rejected &middot; 3 check failed</span></a></li>
+        </ul>
+      </section>
+
+    </div>
+    <p class="mock-note">Mockup. Add <code>?theme=dark</code> or <code>?theme=light</code> to the address to force a theme. <a href="index.html">All mockups</a></p>
+  </main>
+</div>
+</body>
+</html>

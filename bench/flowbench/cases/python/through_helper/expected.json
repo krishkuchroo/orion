@@ -1,0 +1,28 @@
+{
+  "status": "draft",
+  "pattern": "through_helper",
+  "note": "The view gives the posted host to ping_host, which runs it in a shell.",
+  "sources": [
+    {
+      "file": "app.py",
+      "line": 15,
+      "first_call_line": 16
+    }
+  ],
+  "sinks": [
+    {
+      "file": "app.py",
+      "line": 9,
+      "category": "code_exec"
+    }
+  ],
+  "flows": [
+    {
+      "source_line": 15,
+      "sink_line": 9,
+      "expect": "flow",
+      "source_first_call_line": 16
+    }
+  ],
+  "entry_points": []
+}

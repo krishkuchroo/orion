@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finding - Orion (mockup, direction B)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="bench">
+  <aside class="rail">
+    <a class="brand" href="findings.html">Orion</a>
+    <nav aria-label="Sections"><a href="findings.html" aria-current="page">Findings</a><a href="#">Ask</a><a href="#">Graph</a><a href="#">Review</a><a href="#">Settings</a></nav>
+    <div class="foot">
+      <div><b>apiserver</b>at b04d089, Go<br>scanned 20 Sep 2026</div>
+      <div><b>Local model</b>qwen3.5-4b-4bit-local</div>
+      <a class="scan" href="#">Scan a repo</a>
+    </div>
+  </aside>
+  <section class="list" aria-label="Findings">
+    <div class="list-head">
+      <h1>8 findings</h1>
+      <p>Most serious first. Each was checked by a separate verifier.</p>
+      <div class="tabs"><a href="#" aria-current="true">All 8</a><a href="#">Confirmed 5</a><a href="#">Rejected 3</a><a href="#">Unclear 0</a></div>
+    </div>
+    <ol class="items"><li><a class="item CONFIRM" href="finding.html" aria-current="true"><span class="bar"></span>
+      <h3>TLS client config for the egress selector sets no minimum version</h3><code class="loc">pkg/server/egressselector/egress_selector.go:300</code><span class="v">Confirmed</span></a></li><li><a class="item CONFIRM" href="finding.html"><span class="bar"></span>
+      <h3>Bearer tokens are compared without a constant-time check</h3><code class="loc">pkg/authentication/token/tokenfile/tokenfile.go:93</code><span class="v">Confirmed</span></a></li><li><a class="item CONFIRM" href="finding.html"><span class="bar"></span>
+      <h3>Dependency go-flowrate is pinned to a 2014 commit with no releases</h3><code class="loc">go.mod:189</code><span class="v">Confirmed</span></a></li><li><a class="item CONFIRM" href="finding.html"><span class="bar"></span>
+      <h3>Dependency goautoneg is pinned to a 2019 commit</h3><code class="loc">go.mod:44</code><span class="v">Confirmed</span></a></li><li><a class="item CONFIRM" href="finding.html"><span class="bar"></span>
+      <h3>Two more dependencies are pinned to multi-year-old commits</h3><code class="loc">go.mod:200</code><span class="v">Confirmed</span></a></li><li><a class="item REJECT" href="finding.html"><span class="bar"></span>
+      <h3>Insecure serving path skips authentication</h3><code class="loc">pkg/server/deprecated_insecure_serving.go:88</code><span class="v">Rejected</span></a></li><li><a class="item REJECT" href="finding.html"><span class="bar"></span>
+      <h3>Unsafe delete of corrupt objects bypasses admission</h3><code class="loc">pkg/endpoints/handlers/delete.go</code><span class="v">Rejected</span></a></li><li><a class="item REJECT" href="finding.html"><span class="bar"></span>
+      <h3>CEL regex patterns are compiled from user input</h3><code class="loc">pkg/cel/library/regex.go:152</code><span class="v">Rejected</span></a></li></ol>
+  </section>
+  <main class="pane"><div class="pane-in"><div class="crumb"><span><b>Confirmed</b>, finding 1 of 8</span><a class="btn" href="#">Ask about this finding</a></div>
+      <h1>TLS client config for the egress selector sets no minimum version</h1>
+      <p class="lede">The config is built with <mark>no MinVersion field</mark>, while secure_serving.go:46 sets TLS 1.2 as the floor. go.mod asks for Go 1.27, where the default floor is already TLS 1.2, so this is a hardening gap and not an active exploit.</p>
+      <a class="more" href="#">Show the full reasoning and evidence</a>
+      <div class="track" aria-label="Path from source to sink"><a class="node source" href="#" title="func (u *udsGRPCConnector) getTLSConfig(t *apiserver.TLSConfig)"><i></i><div class="role">Source</div><code class="loc"><b>egress_selector.go:262</b></code></a><a class="node step" href="#" title="clientCerts, err := tls.LoadX509KeyPair(clientCert, clientKey)"><i></i><div class="role">Step</div><code class="loc"><b>egress_selector.go:281</b></code></a><a class="node sink" href="#" title="return &amp;tls.Config{Certificates: ..., RootCAs: certPool, ServerName: t.TLSServerName}"><i></i><div class="role">Sink</div><code class="loc"><b>egress_selector.go:300</b></code></a></div>
+      <section class="code" aria-label="Code">
+        <div class="code-head"><code>pkg/server/egressselector/egress_selector.go</code><span>lines 292 to 305 of 415</span></div>
+        <div class="code-body"><div class="ln"><span class="no">292</span><span class="src">		ok := certPool.AppendCertsFromPEM(certBytes)</span></div><div class="ln"><span class="no">293</span><span class="src">		if !ok {</span></div><div class="ln"><span class="no">294</span><span class="src">			return nil, fmt.Errorf(&quot;failed to append CA cert to the cert pool&quot;)</span></div><div class="ln"><span class="no">295</span><span class="src">		}</span></div><div class="ln"><span class="no">296</span><span class="src">	} else {</span></div><div class="ln"><span class="no">297</span><span class="src">		// Use host&#x27;s root CA set instead of providing our own</span></div><div class="ln"><span class="no">298</span><span class="src">		certPool = nil</span></div><div class="ln"><span class="no">299</span><span class="src">	}</span></div><div class="ln hit"><span class="no">300</span><span class="src">	return &amp;tls.Config{</span></div><div class="ln"><span class="no">301</span><span class="src">		Certificates: []tls.Certificate{clientCerts},</span></div><div class="ln"><span class="no">302</span><span class="src">		RootCAs:      certPool,</span></div><div class="ln"><span class="no">303</span><span class="src">		ServerName:   t.TLSServerName,</span></div><div class="ln"><span class="no">304</span><span class="src">	}, nil</span></div><div class="ln"><span class="no">305</span><span class="src">}</span></div></div>
+      </section>
+      <div class="facts"><span><b>Low</b>confidence</span><span><b>Not recorded</b>CWE</span><span><b>Separate verifier</b>checked by</span></div>
+    <p class="mocknote">Mockup, direction B. Example content from a recorded scan; nothing here is wired up. <a href="../../index.html">Compare the three directions</a></p>
+  </div></main>
+</div>
+</body>
+</html>

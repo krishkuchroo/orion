@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finding - Orion (mockup, direction A)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="">
+<div class="band">
+  <header class="top">
+    <a class="brand" href="findings.html">Orion</a>
+    <nav class="nav" aria-label="Sections"><a href="findings.html" aria-current="page">Findings</a><a href="#">Ask</a><a href="#">Graph</a><a href="#">Review</a><a href="#">Settings</a></nav>
+    <a class="model" href="#">Local model: qwen3.5-4b-4bit-local</a>
+    <a class="scan" href="#">Scan a repo</a>
+  </header>
+  <section class="dhero">
+    <a class="back" href="findings.html">All findings</a>
+    <div class="dgrid">
+      <div>
+        <span class="tag CONFIRM">Confirmed</span>
+        <h1>TLS client config for the egress selector sets no minimum version</h1>
+        <p class="where">Finding 1 of 8, in <code>pkg/server/egressselector/egress_selector.go:300</code></p>
+      </div>
+      <a class="ask" href="#">Ask about this finding</a>
+    </div>
+  </section>
+</div>
+<ol class="route" aria-label="Path from source to sink"><li class="stop source"><div class="role"><i class="dot"></i>Source</div>
+      <code class="loc"><b>egress_selector.go:262</b></code><code class="snip">func (u *udsGRPCConnector) getTLSConfig(t *apiserver.TLSConfig)</code></li><li class="stop step"><div class="role"><i class="dot"></i>Step</div>
+      <code class="loc"><b>egress_selector.go:281</b></code><code class="snip">clientCerts, err := tls.LoadX509KeyPair(clientCert, clientKey)</code></li><li class="stop sink"><div class="role"><i class="dot"></i>Sink</div>
+      <code class="loc"><b>egress_selector.go:300</b></code><code class="snip">return &amp;tls.Config{Certificates: ..., RootCAs: certPool, ServerName: t.TLSServerName}</code></li></ol>
+<main class="below">
+  <section>
+    <h2>Why it was confirmed</h2>
+    <p class="reason">egress_selector.go:300 builds a tls.Config with only Certificates, RootCAs and ServerName and no MinVersion field. By contrast secure_serving.go:46 sets MinVersion: tls.VersionTLS12 with a comment about POODLE, BEAST and RC4. go.mod asks for Go 1.27, where the default floor is already TLS 1.2, so this is a hardening gap and not an active exploit.</p>
+    <a class="more" href="#">Show the full reasoning and evidence</a>
+    <dl class="facts">
+      <div><dt>Confidence</dt><dd>Low</dd></div>
+      <div><dt>CWE</dt><dd>Not recorded</dd></div>
+      <div><dt>Checked by</dt><dd>Separate verifier</dd></div>
+    </dl>
+  </section>
+  <section class="code" aria-label="Code">
+    <div class="code-head"><code>pkg/server/egressselector/egress_selector.go</code><span>lines 292 to 305 of 415</span></div>
+    <div class="code-body"><div class="ln"><span class="no">292</span><span class="src">		ok := certPool.AppendCertsFromPEM(certBytes)</span></div><div class="ln"><span class="no">293</span><span class="src">		if !ok {</span></div><div class="ln"><span class="no">294</span><span class="src">			return nil, fmt.Errorf(&quot;failed to append CA cert to the cert pool&quot;)</span></div><div class="ln"><span class="no">295</span><span class="src">		}</span></div><div class="ln"><span class="no">296</span><span class="src">	} else {</span></div><div class="ln"><span class="no">297</span><span class="src">		// Use host&#x27;s root CA set instead of providing our own</span></div><div class="ln"><span class="no">298</span><span class="src">		certPool = nil</span></div><div class="ln"><span class="no">299</span><span class="src">	}</span></div><div class="ln hit"><span class="no">300</span><span class="src">	return &amp;tls.Config{</span></div><div class="ln"><span class="no">301</span><span class="src">		Certificates: []tls.Certificate{clientCerts},</span></div><div class="ln"><span class="no">302</span><span class="src">		RootCAs:      certPool,</span></div><div class="ln"><span class="no">303</span><span class="src">		ServerName:   t.TLSServerName,</span></div><div class="ln"><span class="no">304</span><span class="src">	}, nil</span></div><div class="ln"><span class="no">305</span><span class="src">}</span></div></div>
+  </section>
+</main>
+<p class="mocknote">Mockup, direction A. Example content from a recorded scan; nothing here is wired up. <a href="../../index.html">Compare the three directions</a></p>
+</body>
+</html>

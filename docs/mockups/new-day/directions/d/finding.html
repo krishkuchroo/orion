@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finding - Orion (mockup, direction D)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hd"><div class="hd-in">
+  <div class="hd-top">
+    <a class="logo" href="findings.html" aria-label="Orion">O</a>
+    <div class="crumbs"><span>Orion</span><span>/</span><b>apiserver</b></div>
+    <span class="sp"></span>
+    <a class="modelchip" href="#"><i class="dot"></i>Local model: qwen3.5-4b-4bit-local</a>
+    <a class="btn" href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>Scan a repo</a>
+  </div>
+  <nav class="tabs" aria-label="Sections"><a href="findings.html" aria-current="page"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.1M2.5 8h.1M2.5 12h.1"/></svg>Findings<span class="cnt">8</span></a><a href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5V3.5Z"/></svg>Ask</a><a href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3.5" cy="8" r="1.7"/><circle cx="12.5" cy="3.8" r="1.7"/><circle cx="12.5" cy="12.2" r="1.7"/><path d="m5 7.3 6-2.8M5 8.7l6 2.8"/></svg>Graph</a><a href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4" cy="3.8" r="1.6"/><circle cx="4" cy="12.2" r="1.6"/><circle cx="12" cy="12.2" r="1.6"/><path d="M4 5.4v5.2M12 10.6V7.5c0-1.6-1-2.6-2.6-2.6H8"/></svg>Review</a><a href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.1"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2"/></svg>Settings</a></nav>
+</div></header>
+<main class="wrap">
+  <nav class="bc" aria-label="Breadcrumb"><a href="findings.html">Findings</a><span>/</span><span>#1</span></nav>
+  <div class="dh">
+    <div>
+      <h1>TLS client config for the egress selector sets no minimum version</h1>
+      <div class="status"><span class="badge"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4.1c0 3.2 2.2 5.7 5.5 6.8 3.3-1.1 5.5-3.6 5.5-6.8V3.6L8 1.5Z"/><path d="M8 5.2v3.3M8 10.6v.1"/></svg>Confirmed</span><span>by the verifier, in scan <code class="loc">b04d089</code>, 20 Sep 2026</span></div>
+    </div>
+    <div class="acts"><a class="btn" href="#">Previous</a><a class="btn" href="#">Next</a><a class="btn pri" href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5V3.5Z"/></svg>Ask about this finding</a></div>
+  </div>
+  <div class="cols">
+    <div>
+      <section class="card" aria-label="Code">
+        <div class="ch"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 1.8h5l3 3v9.4H4V1.8Z"/><path d="M9 1.8v3h3"/></svg><span><span class="dir">pkg/server/egressselector/</span><span class="fn">egress_selector.go:300</span></span><span class="r">lines 296 to 305 of 415 <svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.500 5.5V3.800c0-.700-.600-1.300-1.300-1.300H3.800c-.700 0-1.300.600-1.300 1.300v5.400c0 .700.600 1.300 1.300 1.300h1.700"/></svg></span></div>
+        <div class="code"><div class="ln "><span class="no">296</span><span class="src">	} else {</span></div><div class="ln "><span class="no">297</span><span class="src">		// Use host&#x27;s root CA set instead of providing our own</span></div><div class="ln "><span class="no">298</span><span class="src">		certPool = nil</span></div><div class="ln "><span class="no">299</span><span class="src">	}</span></div><div class="ln hit"><span class="no">300</span><span class="src">	return <mark>&amp;tls.Config{</mark></span></div></div>
+        <div class="msg">
+          <p>This tls.Config is returned with no MinVersion field.</p>
+          <div class="mt"><a href="#" aria-current="true">Path, 3 steps</a><a href="#">Verifier's note</a></div>
+          <ol class="steps"><li class="source"><span class="num">1</span><span class="role">Source</span><span class="at">:262</span><code>func (u *udsGRPCConnector) getTLSConfig(t *apiserver.TLSConfig)</code></li><li class="step"><span class="num">2</span><span class="role">Step</span><span class="at">:281</span><code>clientCerts, err := tls.LoadX509KeyPair(clientCert, clientKey)</code></li><li class="sink"><span class="num">3</span><span class="role">Sink</span><span class="at">:300</span><code>return &amp;tls.Config{</code></li></ol>
+        </div>
+        <div class="code"><div class="ln "><span class="no">301</span><span class="src">		Certificates: []tls.Certificate{clientCerts},</span></div><div class="ln "><span class="no">302</span><span class="src">		RootCAs:      certPool,</span></div><div class="ln "><span class="no">303</span><span class="src">		ServerName:   t.TLSServerName,</span></div><div class="ln "><span class="no">304</span><span class="src">	}, nil</span></div><div class="ln "><span class="no">305</span><span class="src">}</span></div></div>
+      </section>
+      <section class="card">
+        <dl class="kv"><div><dt>Checked by</dt><dd>Separate verifier</dd></div><div><dt>Confidence</dt><dd>Low</dd></div><div><dt>Weakness</dt><dd>CWE not recorded</dd></div></dl>
+        <p class="why">egress_selector.go:300 builds a tls.Config with only Certificates, RootCAs and ServerName and no MinVersion field. By contrast secure_serving.go:46 sets MinVersion: tls.VersionTLS12 with a comment about POODLE, BEAST and RC4. go.mod asks for Go 1.27, where the default floor is already TLS 1.2, so this is a hardening gap and not an active exploit.</p>
+        <a class="more" href="#">Show the full reasoning and evidence <svg class="ic " width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 6 4.5 4.5L12.5 6"/></svg></a>
+      </section>
+      <div class="foot"><p class="mocknote">Mockup, direction D. Example content from a recorded scan; nothing here is wired up. <a href="../../index.html">Compare the directions</a></p></div>
+    </div>
+    <aside class="rail">
+      <section><h2>Verdict</h2><div class="v"><span class="pill c"><svg class="ic " width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4.1c0 3.2 2.2 5.7 5.5 6.8 3.3-1.1 5.5-3.6 5.5-6.8V3.6L8 1.5Z"/><path d="M8 5.2v3.3M8 10.6v.1"/></svg>Confirmed</span></div><p class="hint">Finding 1 of 8, most serious first</p></section>
+      <section><h2>Confidence</h2><div class="v">Low</div></section>
+      <section><h2>Weakness</h2><div class="v">CWE not recorded</div></section>
+      <section><h2>Location</h2><div class="v m">pkg/server/egressselector/egress_selector.go:300</div></section>
+      <section><h2>Path</h2><div class="v"><span class="pill n"><svg class="ic " width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="13" cy="12" r="1.5"/><path d="M4.5 4H9c1.4 0 2 .8 2 2v2c0 1.200.6 2 2 2"/></svg>3 steps in 1 file</span></div><p class="hint"><a href="#" style="color:var(--brand);font-weight:500">Open in Graph</a></p></section>
+      <section><h2>Scan</h2><div class="v"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.4"/><path d="M1.500 8h4.100M10.400 8h4.100"/></svg><span class="loc">b04d089</span> on 20 Sep 2026</div></section>
+      <a class="nextc" href="finding.html"><small>Next confirmed</small><b>Bearer tokens are compared without a constant-time check</b></a>
+    </aside>
+  </div>
+</main>
+</body>
+</html>

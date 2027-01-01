@@ -1,0 +1,29 @@
+{
+  "status": "draft",
+  "pattern": "sanitized",
+  "note": "The value reaches the SQL, but only after Integer.parseInt: the flow exists and sanitized should be true.",
+  "sources": [
+    {
+      "file": "OrderController.java",
+      "line": 19,
+      "first_call_line": 20
+    }
+  ],
+  "sinks": [
+    {
+      "file": "OrderController.java",
+      "line": 21,
+      "category": "sql"
+    }
+  ],
+  "flows": [
+    {
+      "source_line": 19,
+      "sink_line": 21,
+      "expect": "flow",
+      "sanitized": true,
+      "source_first_call_line": 20
+    }
+  ],
+  "entry_points": []
+}

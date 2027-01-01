@@ -1,0 +1,557 @@
+{
+ "date": "2026-12-30",
+ "model": "local 4-bit MLX conversion of cached `unsloth/Qwen3.5-4B`, not the original `orion-lm-base` folder",
+ "scan_id": "81d31afb8e4fe3138008175327db7de0a338f6e0",
+ "seeds": [
+  0,
+  1,
+  2
+ ],
+ "sampling": "temperature 0.7 (Orion's default), top_p 0.8 (Orion's default), top_k 20 (Orion's default)",
+ "system_prompt_chars": 7860,
+ "context_cap": 8000,
+ "max_tokens": 1024,
+ "system_prompt_tokens": 2094,
+ "runs": [
+  {
+   "seed": 0,
+   "question": "overview",
+   "text": "What does this app expose to the outside?",
+   "ended": "answer",
+   "error": null,
+   "answer": "This repository exposes 24 entry points, including 21 routes and 2 unguarded routes, which can receive external input. These entry points lead to 80 potential data sinks, such as code execution, logging, SQL, and SSRF vulnerabilities.",
+   "unstructured": null,
+   "steps": 1,
+   "tools": [
+    "overview"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [],
+   "grounded": 0,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 7237,
+    "completion_tokens": 125,
+    "cached_tokens": 0,
+    "calls": 3,
+    "unknown_calls": 0
+   },
+   "seconds": 27.0,
+   "mlx_peak_mb": 3791
+  },
+  {
+   "seed": 0,
+   "question": "lookup",
+   "text": "Where is validateLogin defined, and what does it do?",
+   "ended": "answer",
+   "error": null,
+   "answer": "The validateLogin function is defined in app/data/user-dao.js at line 57. It validates login credentials by querying the MongoDB database for a user with the provided userName and comparing the provided password against the stored password using a simple string equality check. However, the code contains a commented-out section (lines 63-65) that suggests the original intent was to use bcrypt.compareSync for a secure password comparison, indicating a potential security vulnerability in the active implementation.",
+   "unstructured": null,
+   "steps": 2,
+   "tools": [
+    "find_function",
+    "read_function"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [
+    {
+     "file": "app/data/user-dao.js",
+     "line": 57,
+     "grounded": true
+    }
+   ],
+   "grounded": 1,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 9566,
+    "completion_tokens": 195,
+    "cached_tokens": 0,
+    "calls": 4,
+    "unknown_calls": 0
+   },
+   "seconds": 35.9,
+   "mlx_peak_mb": 3791
+  },
+  {
+   "seed": 0,
+   "question": "unguarded",
+   "text": "Which routes have no known guard?",
+   "ended": "answer",
+   "error": null,
+   "answer": "The routes without known guards are: `/` (GET in `app/routes/index.js` line 30), `/login` (GET in `app/routes/index.js` line 33), `/login` (POST in `app/routes/index.js` line 34), `/signup` (GET in `app/routes/index.js` line 37), `/signup` (POST in `app/routes/index.js` line 38), `/logout` (GET in `app/routes/index.js` line 41), `/` (GET in `app/routes/tutorial.js` line 8), and `/${page}` (GET in `app/routes/tutorial.js` line 31).",
+   "unstructured": null,
+   "steps": 1,
+   "tools": [
+    "entry_points"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [
+    {
+     "file": "app/routes/index.js",
+     "line": 30,
+     "grounded": true
+    },
+    {
+     "file": "app/routes/index.js",
+     "line": 33,
+     "grounded": true
+    },
+    {
+     "file": "app/routes/index.js",
+     "line": 34,
+     "grounded": true
+    },
+    {
+     "file": "app/routes/index.js",
+     "line": 37,
+     "grounded": true
+    },
+    {
+     "file": "app/routes/index.js",
+     "line": 38,
+     "grounded": true
+    },
+    {
+     "file": "app/routes/index.js",
+     "line": 41,
+     "grounded": true
+    },
+    {
+     "file": "app/routes/tutorial.js",
+     "line": 8,
+     "grounded": true
+    },
+    {
+     "file": "app/routes/tutorial.js",
+     "line": 31,
+     "grounded": true
+    }
+   ],
+   "grounded": 8,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 8107,
+    "completion_tokens": 277,
+    "cached_tokens": 0,
+    "calls": 3,
+    "unknown_calls": 0
+   },
+   "seconds": 34.4,
+   "mlx_peak_mb": 3798
+  },
+  {
+   "seed": 0,
+   "question": "flow",
+   "text": "Explain flow F0: where does its input come from, what dangerous call does it reach, and is it sanitized?",
+   "ended": "answer",
+   "error": null,
+   "answer": "Flow F0 originates from an unguarded entry point at `app/routes/contributions.js:7`, where `eval()` is called directly on user-supplied `req.body` parameters (lines 28-30) without any known sanitizer. This path reaches the dangerous `code_exec` sink at `app/routes/contributions.js:28`, and the flow is marked as unsanitized, meaning no known mitigation exists along this path.",
+   "unstructured": null,
+   "steps": 1,
+   "tools": [
+    "flow"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [
+    {
+     "file": "app/routes/contributions.js",
+     "line": 7,
+     "grounded": true
+    },
+    {
+     "file": "app/routes/contributions.js",
+     "line": 28,
+     "grounded": true
+    }
+   ],
+   "grounded": 2,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 8316,
+    "completion_tokens": 206,
+    "cached_tokens": 0,
+    "calls": 3,
+    "unknown_calls": 0
+   },
+   "seconds": 30.9,
+   "mlx_peak_mb": 3791
+  },
+  {
+   "seed": 0,
+   "question": "read_code",
+   "text": "Read lines 50 to 100 of app/data/allocations-dao.js. What does that code do, and is it safe?",
+   "ended": "answer",
+   "error": null,
+   "answer": "The code in `app/data/allocations-dao.js` lines 57-84 defines the `getByUserIdAndThreshold` method, which retrieves user allocations based on provided parameters. It is unsafe due to a NoSQL injection vulnerability at line 78, where the `threshold` parameter is directly interpolated into a MongoDB query string (`$where` clause) without proper sanitization. Although lines 63-75 contain a commented-out fix demonstrating the vulnerability, the active code at line 78 remains vulnerable to injection attacks.",
+   "unstructured": null,
+   "steps": 1,
+   "tools": [
+    "read_code"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [
+    {
+     "file": "app/data/allocations-dao.js",
+     "line": 57,
+     "grounded": true
+    }
+   ],
+   "grounded": 1,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 7930,
+    "completion_tokens": 251,
+    "cached_tokens": 0,
+    "calls": 3,
+    "unknown_calls": 0
+   },
+   "seconds": 31.3,
+   "mlx_peak_mb": 3791
+  },
+  {
+   "seed": 1,
+   "question": "overview",
+   "text": "What does this app expose to the outside?",
+   "ended": "answer",
+   "error": null,
+   "answer": "The app exposes 24 entry points, including 21 registered routes and 3 unguarded entry points, allowing external input. These entry points lead to 80 potential sinks, such as 23 render operations, 6 redirects, and 8 SQL operations, creating multiple attack vectors. Additionally, 8 code execution sinks and 38 log sinks further broaden the attack surface, with 105 identified flows connecting inputs to these vulnerable points.",
+   "unstructured": null,
+   "steps": 1,
+   "tools": [
+    "overview"
+   ],
+   "tool_errors": 0,
+   "missteps": 0,
+   "citations": [],
+   "grounded": 0,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 4596,
+    "completion_tokens": 112,
+    "cached_tokens": 0,
+    "calls": 2,
+    "unknown_calls": 0
+   },
+   "seconds": 16.3,
+   "mlx_peak_mb": 3791
+  },
+  {
+   "seed": 1,
+   "question": "lookup",
+   "text": "Where is validateLogin defined, and what does it do?",
+   "ended": "answer",
+   "error": null,
+   "answer": "The `validateLogin` function is defined in `app/data/user-dao.js` at line 57. It accepts a username, password, and a callback, then queries a MongoDB collection to find a user by username. It compares the provided password with the stored password using a string equality check (`fromDB === fromUser`) instead of bcrypt, which is a security vulnerability. If the user exists and the password matches, it returns the user; otherwise, it returns an error indicating an invalid password or non-existent user.",
+   "unstructured": null,
+   "steps": 2,
+   "tools": [
+    "find_function",
+    "read_function"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [
+    {
+     "file": "app/data/user-dao.js",
+     "line": 57,
+     "grounded": true
+    }
+   ],
+   "grounded": 1,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 9580,
+    "completion_tokens": 212,
+    "cached_tokens": 0,
+    "calls": 4,
+    "unknown_calls": 0
+   },
+   "seconds": 32.5,
+   "mlx_peak_mb": 3796
+  },
+  {
+   "seed": 1,
+   "question": "unguarded",
+   "text": "Which routes have no known guard?",
+   "ended": "answer",
+   "error": null,
+   "answer": "The repository has eight routes with no known guard. These include `/`, `/login`, `/signup`, `/logout` in `app/routes/index.js` at lines 30, 33, 34, 37, 38, and 41, and `/`, `/${page}` in `app/routes/tutorial.js` at lines 8 and 31.",
+   "unstructured": null,
+   "steps": 1,
+   "tools": [
+    "entry_points"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [
+    {
+     "file": "app/routes/index.js",
+     "line": 30,
+     "grounded": true
+    },
+    {
+     "file": "app/routes/tutorial.js",
+     "line": 8,
+     "grounded": true
+    }
+   ],
+   "grounded": 2,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 8072,
+    "completion_tokens": 185,
+    "cached_tokens": 0,
+    "calls": 3,
+    "unknown_calls": 0
+   },
+   "seconds": 27.3,
+   "mlx_peak_mb": 3791
+  },
+  {
+   "seed": 1,
+   "question": "flow",
+   "text": "Explain flow F0: where does its input come from, what dangerous call does it reach, and is it sanitized?",
+   "ended": "answer",
+   "error": null,
+   "answer": "Flow F0 originates from an unprotected entry point at `app/routes/contributions.js:7` where the `ContributionsHandler` program accepts input, and it reaches a dangerous code execution sink at `app/routes/contributions.js:28` by using the `eval()` function to parse user-supplied values for `preTax`, `afterTax`, and `roth`. This flow is not sanitized, and the entry point has an unknown guard status, meaning there is no known guard protecting this input before it reaches the unsafe `eval()` call.",
+   "unstructured": null,
+   "steps": 1,
+   "tools": [
+    "flow"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [
+    {
+     "file": "app/routes/contributions.js",
+     "line": 7,
+     "grounded": true
+    },
+    {
+     "file": "app/routes/contributions.js",
+     "line": 28,
+     "grounded": true
+    }
+   ],
+   "grounded": 2,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 8337,
+    "completion_tokens": 248,
+    "cached_tokens": 0,
+    "calls": 3,
+    "unknown_calls": 0
+   },
+   "seconds": 30.1,
+   "mlx_peak_mb": 3791
+  },
+  {
+   "seed": 1,
+   "question": "read_code",
+   "text": "Read lines 50 to 100 of app/data/allocations-dao.js. What does that code do, and is it safe?",
+   "ended": "answer",
+   "error": null,
+   "answer": "The code in `app/data/allocations-dao.js` (lines 57-84) defines the `getByUserIdAndThreshold` method, which queries a MongoDB collection using a `$where` clause that directly interpolates user-supplied `userId` and `threshold` parameters into the query string, creating a NoSQL injection vulnerability. Although there is a commented-out fix block (lines 63-76) that correctly parses and validates the `threshold` parameter, this fix is currently disabled, leaving the code vulnerable to injection attacks where an attacker could inject arbitrary JavaScript code or manipulate the query logic.",
+   "unstructured": null,
+   "steps": 1,
+   "tools": [
+    "read_code"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [
+    {
+     "file": "app/data/allocations-dao.js",
+     "line": 57,
+     "grounded": true
+    }
+   ],
+   "grounded": 1,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 7956,
+    "completion_tokens": 291,
+    "cached_tokens": 0,
+    "calls": 3,
+    "unknown_calls": 0
+   },
+   "seconds": 30.5,
+   "mlx_peak_mb": 3791
+  },
+  {
+   "seed": 2,
+   "question": "overview",
+   "text": "What does this app expose to the outside?",
+   "ended": "answer",
+   "error": null,
+   "answer": "This app exposes 21 public or semi-public HTTP routes, mostly defined in `app/routes/index.js` and `app/routes/tutorial.js`. Unprotected endpoints include `/`, `/login`, `/signup`, `/logout`, and `/tutorial/${page}`, which handle public sessions, authentication, and dynamic content without known input guards. Additionally, the `/tutorial` route at line 79 in `app/routes/index.js` has an unknown guard status. In contrast, user-specific endpoints like `/dashboard`, `/profile`, `/contributions`, `/benefits`, `/allocations/:userId`, `/memos`, and `/learn` are guarded by an `isLoggedIn` check, restricting access to authenticated users only.",
+   "unstructured": null,
+   "steps": 1,
+   "tools": [
+    "entry_points"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [],
+   "grounded": 0,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 10442,
+    "completion_tokens": 327,
+    "cached_tokens": 0,
+    "calls": 3,
+    "unknown_calls": 0
+   },
+   "seconds": 39.1,
+   "mlx_peak_mb": 4018
+  },
+  {
+   "seed": 2,
+   "question": "lookup",
+   "text": "Where is validateLogin defined, and what does it do?",
+   "ended": "answer",
+   "error": null,
+   "answer": "The `validateLogin` function is defined in `app/data/user-dao.js` at line 57. It validates login credentials by querying the MongoDB database for a user matching the provided `userName` (line 91-93) and then comparing the provided `password` with the stored `password` using a simple string equality check (`fromDB === fromUser`, line 61).",
+   "unstructured": null,
+   "steps": 2,
+   "tools": [
+    "find_function",
+    "read_function"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [
+    {
+     "file": "app/data/user-dao.js",
+     "line": 57,
+     "grounded": true
+    }
+   ],
+   "grounded": 1,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 9574,
+    "completion_tokens": 185,
+    "cached_tokens": 0,
+    "calls": 4,
+    "unknown_calls": 0
+   },
+   "seconds": 30.4,
+   "mlx_peak_mb": 3791
+  },
+  {
+   "seed": 2,
+   "question": "unguarded",
+   "text": "Which routes have no known guard?",
+   "ended": "answer",
+   "error": null,
+   "answer": "The routes without known guards are: `/` and `/${page}` in `app/routes/tutorial.js` (lines 8, 31), and `/`, `/login`, `/signup`, and `/logout` in `app/routes/index.js` (lines 30, 33, 34, 37, 38, 41). All are handled by `SessionHandler` or lambdas in `app/routes/session.js`.",
+   "unstructured": null,
+   "steps": 1,
+   "tools": [
+    "entry_points"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [
+    {
+     "file": "app/routes/tutorial.js",
+     "line": 8,
+     "grounded": true
+    },
+    {
+     "file": "app/routes/index.js",
+     "line": 30,
+     "grounded": true
+    }
+   ],
+   "grounded": 2,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 8101,
+    "completion_tokens": 228,
+    "cached_tokens": 0,
+    "calls": 3,
+    "unknown_calls": 0
+   },
+   "seconds": 27.8,
+   "mlx_peak_mb": 3791
+  },
+  {
+   "seed": 2,
+   "question": "flow",
+   "text": "Explain flow F0: where does its input come from, what dangerous call does it reach, and is it sanitized?",
+   "ended": "answer",
+   "error": null,
+   "answer": "Flow F0 originates from an unguarded entry point at `app/routes/contributions.js:7` where the `handleContributionsUpdate` function is called, which then leads directly to a dangerous code execution sink using `eval()` on user-supplied input at `app/routes/contributions.js:28`. This flow is not sanitized, meaning there is no known input validation or sanitization in place before the data reaches the `eval()` function, making it vulnerable to JavaScript injection attacks.",
+   "unstructured": null,
+   "steps": 1,
+   "tools": [
+    "flow"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [
+    {
+     "file": "app/routes/contributions.js",
+     "line": 7,
+     "grounded": true
+    },
+    {
+     "file": "app/routes/contributions.js",
+     "line": 28,
+     "grounded": true
+    }
+   ],
+   "grounded": 2,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 8324,
+    "completion_tokens": 222,
+    "cached_tokens": 0,
+    "calls": 3,
+    "unknown_calls": 0
+   },
+   "seconds": 28.7,
+   "mlx_peak_mb": 3791
+  },
+  {
+   "seed": 2,
+   "question": "read_code",
+   "text": "Read lines 50 to 100 of app/data/allocations-dao.js. What does that code do, and is it safe?",
+   "ended": "answer",
+   "error": null,
+   "answer": "The code in `app/data/allocations-dao.js` (lines 57-84) defines the `getByUserIdAndThreshold` method, which retrieves user allocation records by parsing the `userId` and `threshold` parameters and constructing a MongoDB query using template literals. The code is **unsafe** because it contains a commented-out fix for a NoSQL injection vulnerability (lines 63-76) but fails to apply it, instead directly interpolating the `threshold` parameter into the query string at line 78. This allows an attacker to inject arbitrary JavaScript code or manipulate the query logic, as the `threshold` value is not properly sanitized before being used in the `$where` clause.",
+   "unstructured": null,
+   "steps": 1,
+   "tools": [
+    "read_code"
+   ],
+   "tool_errors": 0,
+   "missteps": 1,
+   "citations": [
+    {
+     "file": "app/data/allocations-dao.js",
+     "line": 57,
+     "grounded": true
+    }
+   ],
+   "grounded": 1,
+   "ungrounded": 0,
+   "usage": {
+    "prompt_tokens": 7976,
+    "completion_tokens": 331,
+    "cached_tokens": 0,
+    "calls": 3,
+    "unknown_calls": 0
+   },
+   "seconds": 31.0,
+   "mlx_peak_mb": 3791
+  }
+ ]
+}

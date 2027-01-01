@@ -29,6 +29,7 @@ old strictly-sequential behavior.
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import re
 import uuid
@@ -257,6 +258,14 @@ def verify_lead(scan_id: str, lead: Lead, repo_path: str, on_event: OnEvent, run
         except Exception:  # noqa: BLE001 -- the subgraph is advisory; never fail verify over it
             evidence_subgraph = ""
     message = _lead_message(scan_id, lead, evidence_subgraph)
+
+    downstream = on_event
+
+    def on_event(evt: dict) -> None:   # noqa: F811 -- every event of this lead leaves fully stamped
+        # claude_cli's tool events are bare {event, detail}; leads verify concurrently, so without the
+        # lead index (and a timestamp) a query in the log cannot be attributed or replayed in time.
+        downstream({"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(), "phase": "verify",
+                    "shape": lead.shape, "lead": lead.index, "turn": None, **evt})
 
     on_event({
         "phase": "verify", "shape": lead.shape, "lead": lead.index, "turn": None,

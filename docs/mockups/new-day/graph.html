@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graph - Orion (mockup)</title>
+<link rel="stylesheet" href="mock.css">
+<script>
+  // Mockup only: ?theme=dark or ?theme=light forces a theme; otherwise the system setting is followed.
+  var t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.theme = t;
+</script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <a class="brand" href="index.html">Orion</a>
+    <div class="repo"><span class="repo-name">apiserver</span><span class="repo-meta">@ b04d089 &middot; Go &middot; scanned 20 Sep 2026</span></div>
+    <div class="topbar-right">
+      <a class="model-badge" href="settings.html" title="qwen3.5-4b-4bit-local"><span>Local: qwen3.5-4b-4bit-local</span></a>
+      <a class="btn primary" href="connect.html">Scan a repo</a>
+    </div>
+  </header>
+  <nav class="sidebar" aria-label="Sections">
+    <div class="sidebar-inner">
+      <ul class="nav"><li><a href="findings.html">Findings</a></li><li><a href="ask.html">Ask</a></li><li><a href="graph.html" aria-current="page">Graph</a></li><li><a href="review.html">Review</a></li><li><a href="settings.html">Settings</a></li></ul>
+      <div class="nav-sep"></div>
+      <ul class="nav"><li><a href="connect.html">All runs</a></li></ul>
+    </div>
+  </nav>
+  <main class="main">
+    <div class="page">
+
+      <div class="page-head">
+        <div><h1>Graph</h1><p class="lede">Start at the repo and step into a folder or file. Pick a flow to see its path.</p></div>
+      </div>
+      <nav class="crumbs" aria-label="Where you are"><button>apiserver</button><span class="sep">/</span><button>pkg</button><span class="sep">/</span><span class="here">server</span></nav>
+      <div class="card counts">
+        <span class="count"><b>412</b> functions</span>
+        <span class="count"><b>31</b> entry points</span>
+        <span class="count"><b>20</b> routes, 8 without a guard</span>
+        <span class="count"><b>57</b> sinks</span>
+        <span class="count"><b>12</b> flows</span>
+        <span class="count"><b>2</b> findings</span>
+      </div>
+      <ul class="zoom-grid">
+        <li><button class="card zoom-card"><span class="kind">Folder</span><span class="name" title="egressselector">egressselector</span>
+            <span class="zoom-counts"><span><b>2</b> entry points</span><span class=""><b>0</b> without a guard</span><span><b>9</b> sinks</span><span><b>3</b> flows</span></span></button></li>
+        <li><button class="card zoom-card"><span class="kind">Folder</span><span class="name" title="filters">filters</span>
+            <span class="zoom-counts"><span><b>11</b> entry points</span><span class="alert"><b>2</b> without a guard</span><span><b>4</b> sinks</span><span><b>1</b> flows</span></span></button></li>
+        <li><button class="card zoom-card"><span class="kind">Folder</span><span class="name" title="healthz">healthz</span>
+            <span class="zoom-counts"><span><b>6</b> entry points</span><span class="alert"><b>6</b> without a guard</span><span><b>1</b> sinks</span><span><b>0</b> flows</span></span></button></li>
+        <li><button class="card zoom-card"><span class="kind">Folder</span><span class="name" title="options">options</span>
+            <span class="zoom-counts"><span><b>0</b> entry points</span><span class=""><b>0</b> without a guard</span><span><b>14</b> sinks</span><span><b>2</b> flows</span></span></button></li>
+        <li><button class="card zoom-card"><span class="kind">File</span><span class="name" title="config.go">config.go</span>
+            <span class="zoom-counts"><span><b>4</b> entry points</span><span class=""><b>0</b> without a guard</span><span><b>6</b> sinks</span><span><b>2</b> flows</span></span></button></li>
+        <li><button class="card zoom-card"><span class="kind">File</span><span class="name" title="secure_serving.go">secure_serving.go</span>
+            <span class="zoom-counts"><span><b>1</b> entry points</span><span class=""><b>0</b> without a guard</span><span><b>5</b> sinks</span><span><b>1</b> flows</span></span></button></li>
+      </ul>
+      <section class="section">
+        <h2>Flows in this folder</h2>
+        <div class="two-col">
+          <ul class="card rows">
+            <li><button class="flow-pick" aria-pressed="true"><span class="id">F3</span><span class="ends"><span class="chip">egress_selector.go:262</span><span class="muted">to</span><span class="chip">egress_selector.go:300</span></span><span class="tag">crypto</span></button></li>
+            <li><button class="flow-pick"><span class="id">F7</span><span class="ends"><span class="chip">config.go:611</span><span class="muted">to</span><span class="chip">secure_serving.go:186</span></span><span class="tag">file</span></button></li>
+            <li><button class="flow-pick"><span class="id">F12</span><span class="ends"><span class="chip">options/serving.go:240</span><span class="muted">to</span><span class="chip">options/serving.go:377</span></span><span class="tag">file</span></button></li>
+          </ul>
+          <div class="card">
+            <div class="toolbar"><h3>Flow F3</h3><div class="group"><button class="btn small">Zoom in</button><button class="btn small">Zoom out</button><button class="btn small">Fit</button></div></div>
+            <div class="flow-path">
+              <div class="flow-node source"><div class="step-top"><span class="role source">Source</span><span class="chip">egress_selector.go:262</span></div><code class="step-code">getTLSConfig(t *apiserver.TLSConfig)</code></div>
+              <div class="flow-arrow"></div>
+              <div class="flow-node"><div class="step-top"><span class="role">Step</span><span class="chip">egress_selector.go:281</span></div><code class="step-code">tls.LoadX509KeyPair(clientCert, clientKey)</code></div>
+              <div class="flow-arrow"></div>
+              <div class="flow-node sink"><div class="step-top"><span class="role sink">Sink</span><span class="chip">egress_selector.go:300</span></div><code class="step-code">&amp;tls.Config{Certificates: ..., RootCAs: certPool}</code></div>
+            </div>
+            <div class="legend"><span><i class="end"></i>Source or sink</span><span><i class="clean"></i>Sanitizer</span><span><i></i>Step on the way</span><span>Guarded: unknown</span></div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+    <p class="mock-note">Mockup. Add <code>?theme=dark</code> or <code>?theme=light</code> to the address to force a theme. <a href="index.html">All mockups</a></p>
+  </main>
+</div>
+</body>
+</html>

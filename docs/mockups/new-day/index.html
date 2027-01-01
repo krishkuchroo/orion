@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chosen design, all seven screens - Orion (mockups)</title>
+<style>
+@font-face{font-family:"Geist";src:url("fonts/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+*{box-sizing:border-box}
+body{margin:0;padding:36px 36px 56px;font-family:"Geist",system-ui,sans-serif;font-size:16px;line-height:1.5;background:#0C0E11;color:#C5CAD3}
+h1{margin:0;font-size:30px;line-height:1.15;font-weight:650;letter-spacing:-.02em;color:#F2F4F7}
+.intro{margin:10px 0 0;max-width:84ch;font-size:17px}
+.chg{margin:16px 0 30px;padding:0;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.chg li{padding:14px 16px;border:1px solid #252A33;border-radius:12px;background:#14171C}
+.chg b{display:block;color:#2FC7B3;font-weight:650}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.shot{padding:16px;border:1px solid #252A33;border-radius:14px;background:#14171C}
+.shot .cap{display:flex;justify-content:space-between;align-items:baseline}
+.shot .cap b{font-size:19px;color:#F2F4F7;font-weight:650}
+.shot .cap a,.foot a{color:#2FC7B3;font-weight:550}
+.shot p{margin:2px 0 12px;color:#8A919E}
+.frame{position:relative;overflow:hidden;border-radius:10px;border:1px solid #252A33;aspect-ratio:1440/900}
+.frame iframe{position:absolute;top:0;left:0;width:1440px;height:900px;border:0;transform-origin:0 0;pointer-events:none}
+.frame a{position:absolute;inset:0}
+.foot{margin-top:30px;color:#8A919E}
+:focus-visible{outline:2px solid #2FC7B3;outline-offset:2px}
+</style>
+</head>
+<body>
+<h1>Data flow, dark: all seven screens</h1>
+<p class="intro">Direction E with the three changes asked for. Same example content as before. Click a picture to open it full size; the pages link to each other through the menu.</p>
+<ul class="chg">
+  <li><b>Dark</b>The whole app is dark; E's layout, cards and split flow panel are kept.</li>
+  <li><b>Ask is always there</b>An Ask box is docked at the bottom of every screen, with one-click questions. On a finding it asks about that finding.</li>
+  <li><b>Highlights show the flaw</b>Source, step and sink lines are coloured, numbered and labelled to match the flow steps, and an amber note marks where the check is missing.</li>
+</ul>
+<div class="grid">
+  <section class="shot"><div class="cap"><b>Findings</b><a href="final/findings.html">Open full size</a></div><p>Verdict counts, then finding cards; the top one is open with the flagged line marked.</p>
+    <div class="frame"><iframe src="final/findings.html" title="Findings" tabindex="-1"></iframe><a href="final/findings.html" aria-label="Open Findings"></a></div></section>
+  <section class="shot"><div class="cap"><b>One finding</b><a href="final/finding.html">Open full size</a></div><p>Numbered flow steps on the left match coloured, labelled lines in the code on the right.</p>
+    <div class="frame"><iframe src="final/finding.html" title="One finding" tabindex="-1"></iframe><a href="final/finding.html" aria-label="Open One finding"></a></div></section>
+  <section class="shot"><div class="cap"><b>Ask</b><a href="final/ask.html">Open full size</a></div><p>Question, the steps taken, the answer, and the places it relies on.</p>
+    <div class="frame"><iframe src="final/ask.html" title="Ask" tabindex="-1"></iframe><a href="final/ask.html" aria-label="Open Ask"></a></div></section>
+  <section class="shot"><div class="cap"><b>Graph</b><a href="final/graph.html">Open full size</a></div><p>Step into folders and files; pick a flow to see its path.</p>
+    <div class="frame"><iframe src="final/graph.html" title="Graph" tabindex="-1"></iframe><a href="final/graph.html" aria-label="Open Graph"></a></div></section>
+  <section class="shot"><div class="cap"><b>Review</b><a href="final/review.html">Open full size</a></div><p>What changed for security between two commits.</p>
+    <div class="frame"><iframe src="final/review.html" title="Review" tabindex="-1"></iframe><a href="final/review.html" aria-label="Open Review"></a></div></section>
+  <section class="shot"><div class="cap"><b>Scan a repo</b><a href="final/connect.html">Open full size</a></div><p>Start a scan, follow its four phases, open past runs.</p>
+    <div class="frame"><iframe src="final/connect.html" title="Scan a repo" tabindex="-1"></iframe><a href="final/connect.html" aria-label="Open Scan a repo"></a></div></section>
+  <section class="shot"><div class="cap"><b>Settings</b><a href="final/settings.html">Open full size</a></div><p>The active model and what Orion needs to run.</p>
+    <div class="frame"><iframe src="final/settings.html" title="Settings" tabindex="-1"></iframe><a href="final/settings.html" aria-label="Open Settings"></a></div></section>
+</div>
+<p class="foot">Earlier rounds, kept for reference: <a href="round-three.html">round three (D, E, F)</a>, <a href="round-two.html">round two (A, B, C)</a>, <a href="first-round.html">the first round</a>. Research notes: <a href="research.md">research.md</a>.</p>
+<script>
+  function fit() {
+    document.querySelectorAll(".frame").forEach(function (f) {
+      f.querySelector("iframe").style.transform = "scale(" + f.clientWidth / 1440 + ")";
+    });
+  }
+  fit(); addEventListener("resize", fit);
+</script>
+</body>
+</html>

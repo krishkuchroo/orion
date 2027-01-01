@@ -1,0 +1,14 @@
+{
+  "status": "draft",
+  "pattern": "guarded_route",
+  "note": "login_required stops anyone who is not logged in.",
+  "sources": [],
+  "sinks": [],
+  "flows": [],
+  "entry_points": [
+    {
+      "function": "list_users",
+      "guarded": "true"
+    }
+  ]
+}

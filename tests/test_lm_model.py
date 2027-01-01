@@ -300,3 +300,71 @@ def test_context_cap_is_enforced_not_truncated(model):
             model.generate([{"role": "user", "content": "This prompt is longer than eight tokens, surely."}])
     finally:
         model.context_cap = saved
+
+
+# --- token streaming (the UI's Interrogate chat) -------------------------------------------------
+
+def _steps(ids):
+    return ((i, None) for i in ids)
+
+
+def test_on_token_pieces_concatenate_to_reply(monkeypatch):
+    m, _ = _bare_mlx_model(monkeypatch)
+    pieces = []
+    ids = [ord(c) for c in "héllo"] + [0, 99]           # 0 is the stop token; 99 must never be drawn
+    gen = m._collect(_steps(ids), on_token=pieces.append)
+    assert gen == [ord(c) for c in "héllo"] + [0]
+    assert "".join(pieces) == "héllo" and len(pieces) == 5   # the stop token's text is never emitted
+
+
+def test_on_token_holds_back_an_incomplete_character(monkeypatch):
+    m, _ = _bare_mlx_model(monkeypatch)
+    # A tokenizer whose decode of a partial sequence ends in U+FFFD until the next token completes it.
+    m.tokenizer.decode = lambda ids: {(): "", (1,): "a", (1, 2): "a�", (1, 2, 3): "a€"}[tuple(ids)]
+    pieces = []
+    m._collect(_steps([1, 2, 3]), on_token=pieces.append)
+    assert pieces == ["a", "€"]
+
+
+def test_should_stop_ends_generation(monkeypatch):
+    m, _ = _bare_mlx_model(monkeypatch)
+    seen = []
+    gen = m._collect(_steps([65, 66, 67, 68]), on_token=seen.append, should_stop=lambda: len(seen) >= 2)
+    assert gen == [65, 66] and seen == ["A", "B"]
+
+
+def test_generate_without_callback_unchanged(monkeypatch):
+    m, _ = _bare_mlx_model(monkeypatch)
+    toks = m.prompt_tokens([{"role": "user", "content": "hi"}])
+    calls = []
+
+    def decode(suffix, processors):                       # the two-argument seam older callers patch
+        calls.append("plain")
+        m._cache = [_FakeLayerCache(len(toks) + 2)]
+        return [65, 0]
+    monkeypatch.setattr(m, "_decode", decode)
+    assert m.generate([{"role": "user", "content": "hi"}]).text == "A" and calls == ["plain"]
+
+
+def test_generate_passes_callbacks_through_and_reports_a_stop(monkeypatch):
+    m, _ = _bare_mlx_model(monkeypatch)
+    toks = m.prompt_tokens([{"role": "user", "content": "hi"}])
+    got = {}
+
+    def decode(suffix, processors, on_token=None, should_stop=None):
+        got.update(on_token=on_token, should_stop=should_stop)
+        m._cache = [_FakeLayerCache(len(toks) + 2)]
+        return [65, 66]                                    # no stop token: generation was cut short
+    monkeypatch.setattr(m, "_decode", decode)
+    cb, stop = (lambda s: None), (lambda: True)
+    r = m.generate([{"role": "user", "content": "hi"}], on_token=cb, should_stop=stop)
+    assert got == {"on_token": cb, "should_stop": stop} and r.text == "AB"
+
+
+def test_unload_drops_the_model_and_cache(monkeypatch):
+    m, _ = _bare_mlx_model(monkeypatch)
+    cleared = []
+    m._mx.clear_cache = lambda: cleared.append(1)
+    m.model = object()
+    m.unload()
+    assert m.model is None and m._cache is None and m._cache_tokens == [] and cleared == [1]

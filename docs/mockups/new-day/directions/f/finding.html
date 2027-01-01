@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finding - Orion (mockup, direction F)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <a class="ws" href="#"><span class="av">a</span>apiserver<svg class="ic " width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 6 4.5 4.5L12.5 6"/></svg></a>
+    <nav class="nav" aria-label="Sections"><a href="findings.html" aria-current="page"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.1M2.5 8h.1M2.5 12h.1"/></svg>Findings<span class="n">8</span></a><a href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5V3.5Z"/></svg>Ask<span class="n"></span></a><a href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3.5" cy="8" r="1.7"/><circle cx="12.5" cy="3.8" r="1.7"/><circle cx="12.5" cy="12.2" r="1.7"/><path d="m5 7.3 6-2.8M5 8.7l6 2.8"/></svg>Graph<span class="n"></span></a><a href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4" cy="3.8" r="1.6"/><circle cx="4" cy="12.2" r="1.6"/><circle cx="12" cy="12.2" r="1.6"/><path d="M4 5.4v5.2M12 10.6V7.5c0-1.6-1-2.6-2.6-2.6H8"/></svg>Review<span class="n"></span></a><a href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.1"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2"/></svg>Settings<span class="n"></span></a></nav>
+    <div>
+      <div class="sl">Runs</div>
+      <a class="run" href="#" aria-current="true"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.4"/><path d="M1.500 8h4.100M10.400 8h4.100"/></svg>b04d089<span>20 Sep 2026</span></a>
+    </div>
+    <div class="bot">
+      <div class="mdl"><i class="dot"></i><div>Local model<b>qwen3.5-4b-4bit-local</b></div></div>
+      <a class="btn" href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>Scan a repo</a>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="bar"><a class="c" href="findings.html">Findings</a><svg class="ic " width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg><b>#1</b><span class="sp"></span>
+      <span class="c">1 of 8</span><a class="btn" href="#">Previous <span class="kbd">K</span></a><a class="btn" href="#">Next <span class="kbd">J</span></a></header>
+    <div class="det">
+      <article class="doc"><div class="doc-in">
+        <h1>TLS client config for the egress selector sets no minimum version</h1>
+        <div class="vl"><span class="vb"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4.1c0 3.2 2.2 5.7 5.5 6.8 3.3-1.1 5.5-3.6 5.5-6.8V3.6L8 1.5Z"/><path d="M8 5.2v3.3M8 10.6v.1"/></svg>Confirmed</span><span>by a separate verifier</span></div>
+        <p class="why">egress_selector.go:300 builds a tls.Config with only Certificates, RootCAs and ServerName and no MinVersion field. By contrast secure_serving.go:46 sets MinVersion: tls.VersionTLS12 with a comment about POODLE, BEAST and RC4. go.mod asks for Go 1.27, where the default floor is already TLS 1.2, so this is a hardening gap and not an active exploit.</p>
+        <a class="lnk" href="#">Show the full reasoning and evidence</a>
+        <div class="h2"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="13" cy="12" r="1.5"/><path d="M4.5 4H9c1.4 0 2 .8 2 2v2c0 1.200.6 2 2 2"/></svg>Path <span>3 steps in 1 file</span><span class="sp"></span><a class="btn" href="#"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3.5" cy="8" r="1.7"/><circle cx="12.5" cy="3.8" r="1.7"/><circle cx="12.5" cy="12.2" r="1.7"/><path d="m5 7.3 6-2.8M5 8.7l6 2.8"/></svg>Open in Graph</a></div>
+        <ol class="trk"><li class="stp source"><div class="top"><i class="pin">1</i>Source<span>:262</span></div><code>func (u *udsGRPCConnector) getTLSConfig(t *apiserver.TLSConfig)</code></li><li class="stp step"><div class="top"><i class="pin">2</i>Step<span>:281</span></div><code>clientCerts, err := tls.LoadX509KeyPair(clientCert, clientKey)</code></li><li class="stp sink"><div class="top"><i class="pin">3</i>Sink<span>:300</span></div><code>return &amp;tls.Config{</code></li></ol>
+        <section class="cp" aria-label="Code">
+          <div class="cph"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 1.8h5l3 3v9.4H4V1.8Z"/><path d="M9 1.8v3h3"/></svg><span><span class="dir">pkg/server/egressselector/</span><span class="fn">egress_selector.go:300</span></span><span class="r">lines 292 to 305 of 415</span></div>
+          <div class="cb"><div class="ln "><span class="no">292</span><span class="src">		ok := certPool.AppendCertsFromPEM(certBytes)</span></div><div class="ln "><span class="no">293</span><span class="src">		if !ok {</span></div><div class="ln "><span class="no">294</span><span class="src">			return nil, fmt.Errorf(&quot;failed to append CA cert to the cert pool&quot;)</span></div><div class="ln "><span class="no">295</span><span class="src">		}</span></div><div class="ln "><span class="no">296</span><span class="src">	} else {</span></div><div class="ln "><span class="no">297</span><span class="src"><span class="cm">		// Use host&#x27;s root CA set instead of providing our own</span></span></div><div class="ln "><span class="no">298</span><span class="src">		certPool = nil</span></div><div class="ln "><span class="no">299</span><span class="src">	}</span></div><div class="ln hit"><span class="no">300</span><span class="src">	return <mark>&amp;tls.Config{</mark></span></div><div class="ln "><span class="no">301</span><span class="src">		Certificates: []tls.Certificate{clientCerts},</span></div><div class="ln "><span class="no">302</span><span class="src">		RootCAs:      certPool,</span></div><div class="ln "><span class="no">303</span><span class="src">		ServerName:   t.TLSServerName,</span></div><div class="ln "><span class="no">304</span><span class="src">	}, nil</span></div><div class="ln "><span class="no">305</span><span class="src">}</span></div></div>
+        </section>
+        <div class="askb"><div class="ph">Ask about this finding, for example: is the default floor really TLS 1.2 here?</div>
+          <div class="r"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.500"/><path d="M6.500 1.800V4M9.500 1.800V4M6.500 12v2.200M9.500 12v2.200M1.800 6.500H4M1.800 9.500H4M12 6.500h2.200M12 9.500h2.200"/></svg>Answered by the local model<span class="sp"></span><a class="btn pri" href="#">Ask <span class="kbd" style="border-color:rgba(255,255,255,.3);color:#fff">Enter</span></a></div></div>
+        <div class="foot"><p class="mocknote">Mockup, direction F. Example content from a recorded scan; nothing here is wired up. <a href="../../index.html">Compare the directions</a></p></div>
+      </div></article>
+      <aside class="props">
+        <h2>Details</h2>
+        <dl>
+          <div class="pr"><dt>Verdict</dt><dd style="color:var(--red)"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4.1c0 3.2 2.2 5.7 5.5 6.8 3.3-1.1 5.5-3.6 5.5-6.8V3.6L8 1.5Z"/><path d="M8 5.2v3.3M8 10.6v.1"/></svg>Confirmed</dd></div>
+          <div class="pr"><dt>Confidence</dt><dd>Low</dd></div>
+          <div class="pr"><dt>Weakness</dt><dd style="color:var(--muted)">CWE not recorded</dd></div>
+          <div class="pr"><dt>Path</dt><dd style="color:var(--accent)"><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="13" cy="12" r="1.5"/><path d="M4.5 4H9c1.4 0 2 .8 2 2v2c0 1.200.6 2 2 2"/></svg>3 steps</dd></div>
+          <div class="pr"><dt>Scan</dt><dd><svg class="ic " width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.4"/><path d="M1.500 8h4.100M10.400 8h4.100"/></svg><span style="font-family:var(--mono)">b04d089</span></dd></div>
+          <div class="pr"><dt>Scanned</dt><dd>20 Sep 2026</dd></div>
+        </dl>
+        <hr>
+        <h2>Location</h2>
+        <dl><div class="pr" style="grid-template-columns:1fr"><dd class="m">pkg/server/egressselector/egress_selector.go:300</dd></div></dl>
+        <hr>
+        <h2>Up next</h2>
+        <a class="nx" href="finding.html"><small>#2 confirmed</small><b>Bearer tokens are compared without a constant-time check</b></a>
+        <a class="nx" href="finding.html"><small>#3 confirmed</small><b>Dependency go-flowrate is pinned to a 2014 commit with no releases</b></a>
+      </aside>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,28 @@
+{
+  "status": "draft",
+  "pattern": "direct",
+  "note": "The query string is pasted into the SQL in the same handler.",
+  "sources": [
+    {
+      "file": "app.js",
+      "line": 8,
+      "first_call_line": 10
+    }
+  ],
+  "sinks": [
+    {
+      "file": "app.js",
+      "line": 10,
+      "category": "sql"
+    }
+  ],
+  "flows": [
+    {
+      "source_line": 8,
+      "sink_line": 10,
+      "expect": "flow",
+      "source_first_call_line": 10
+    }
+  ],
+  "entry_points": []
+}

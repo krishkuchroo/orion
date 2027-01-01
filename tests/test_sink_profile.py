@@ -42,7 +42,7 @@ def _stub_build(monkeypatch, tmp_path, select_calls, pathfind_seen):
 
     monkeypatch.setattr(graph_build.profiles, "select_profile", fake_select)
     monkeypatch.setattr(graph_build.joern_adapter, "resolve_language", lambda r, l: ("jssrc", "javascript"))
-    monkeypatch.setattr(graph_build.joern_adapter, "export_repo", lambda r, f, p: {})
+    monkeypatch.setattr(graph_build.joern_adapter, "export_repo", lambda r, f, p, **k: {})
     batch = SimpleNamespace(nodes=[], edges=[])
     monkeypatch.setattr(graph_build.joern_adapter, "normalize", lambda *a, **k: batch)
     monkeypatch.setattr(graph_build.deps, "parse_dependencies", lambda r: [])
@@ -59,6 +59,8 @@ def _stub_build(monkeypatch, tmp_path, select_calls, pathfind_seen):
     monkeypatch.setattr(graph_build.persist, "persist", lambda b: {})
     monkeypatch.setattr(graph_build.scans, "mark_building", lambda *a, **k: None)   # no Neo4j here
     monkeypatch.setattr(graph_build.scans, "mark_complete", lambda *a, **k: None)
+    monkeypatch.setattr(graph_build.findings_store, "relink", lambda *a, **k: 0)
+    monkeypatch.setattr(graph_build.overlay_store, "clear", lambda *a, **k: {})
     monkeypatch.setattr(graph_build, "_ambiguity_warning", lambda *a, **k: None)
 
 

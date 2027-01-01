@@ -4,7 +4,8 @@ pathfind reads only CpgCall properties (name, code, centrality), FLOWS_TO (+ arg
 and CONTAINS_CALL, and all of those are persisted. So after a sink-hint or pathfind change, an
 existing scan's flows can be rebuilt without re-parsing the repo: load those into a
 `schema.Batch`, run pathfind with the profile the scan was built with (as the CURRENT code defines
-it), then replace the scan's :CandidateFlow nodes and nothing else.
+it), then replace the scan's :CandidateFlow nodes and nothing else. If the scan has a
+security overlay, its flow level is redone for the new flows (overlay_store.redo).
 
 Gated like `--scan-id`: the scan needs a complete OrionScan record, and `engine`, when given, must
 agree with the recorded profile -- reanalyzing a default scan with the lm sinks would put lm flows
@@ -16,7 +17,7 @@ from __future__ import annotations
 from neo4j import GraphDatabase
 
 from .. import config
-from . import pathfind, persist, profiles, scans, schema
+from . import findings_store, overlay_store, pathfind, persist, profiles, scans, schema
 
 
 class ReanalyzeRefused(RuntimeError):
@@ -71,7 +72,9 @@ def _check(scan_id: str, engine: str | None) -> dict:
 
 def reanalyze(scan_id: str, engine: str | None = None) -> dict:
     """Replace `scan_id`'s CandidateFlows with a fresh pathfind over its persisted call graph.
-    Returns {"scan_id", "profile", "removed", "written", "pathfind"}."""
+    Returns {"scan_id", "profile", "removed", "written", "pathfind", "overlay", "relink_error"};
+    "overlay" is the overlay's status, which starts "error:" when it is not up to date with the new flows, and
+    "relink_error" is why findings could not be linked to them, or None."""
     rec = _check(scan_id, engine)
     profile = profile_named(rec.get("profile") or "")
     driver = GraphDatabase.driver(config.NEO4J_URI, auth=config.NEO4J_AUTH)
@@ -90,6 +93,14 @@ def reanalyze(scan_id: str, engine: str | None = None) -> dict:
                        "CandidateFlow": written["counts"].get("CandidateFlow", {}).get("written", 0)}
     counts["mismatches"] = counts.get("mismatches", []) + written["mismatches"]
     counts["precompute"] = {**counts.get("precompute", {}), "pathfind": summary}
+    relink_error = None
+    try:
+        findings_store.relink(scan_id)      # they pointed at the flows just replaced
+    except Exception as exc:  # noqa: BLE001 -- the flows are good; do not leave the scan "building"
+        relink_error = f"{type(exc).__name__}: {exc}"
+    overlay, mismatches = overlay_store.redo(scan_id, "refresh_flows")
+    counts["mismatches"] += [f"overlay {m}" for m in mismatches]
     scans.mark_complete(scan_id, counts, reanalyzed_at=scans._now())
     return {"scan_id": scan_id, "profile": profile.name, "removed": removed,
-            "written": counts["nodes"]["CandidateFlow"], "pathfind": summary}
+            "written": counts["nodes"]["CandidateFlow"], "pathfind": summary,
+            "overlay": overlay, "relink_error": relink_error}

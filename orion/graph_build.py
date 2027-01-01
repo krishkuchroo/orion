@@ -18,7 +18,8 @@ import time
 from datetime import datetime, timezone
 
 from .contracts import OnEvent, ProgressEvent
-from .graph import deps, joern_adapter, pathfind, persist, profiles, reachability, scans
+from .graph import deps, findings_store, joern_adapter, overlay_store, pathfind, persist, profiles, reachability, scans
+from .graph import overlay as overlay_plan      # `overlay` is a parameter of build()
 
 
 def _event(phase: str, event: str, *, detail: str = "") -> ProgressEvent:
@@ -86,6 +87,39 @@ def _precompute(on_event: OnEvent | None, label: str, fn) -> dict:
         return {"error": f"{type(exc).__name__}: {exc}"}
 
 
+def _write_overlay(scan_id: str, make_plan, on_event: OnEvent | None) -> tuple[str | None, list[str]]:
+    """Lay the security overlay over the persisted scan; (its status for the scan record, mismatches). Same
+    contract as `_precompute`: a failure is one 'build'/'error' event, never a failed build.
+
+    `make_plan()` gives the OverlayPlan; None means no overlay is wanted. Persist does not know the overlay's
+    labels, so an earlier build's overlay is always cleared first, and a half-written one is cleared too."""
+    mismatches: list[str] = []
+
+    def run() -> dict:
+        overlay_store.clear(scan_id)
+        if make_plan is None:
+            return {}
+        mismatches.extend(overlay_store.write(make_plan())["mismatches"])
+        return {"linked": overlay_store.link_text(scan_id, mismatches=mismatches)}
+
+    out = _precompute(on_event, "overlay", run)
+    if "error" in out:
+        try:
+            overlay_store.clear(scan_id)
+        except Exception:  # noqa: BLE001 -- best-effort; the failure itself is already reported
+            pass
+        return overlay_store.error_status(out["error"]), []
+    if make_plan is None:
+        return None, []
+    if on_event is not None:
+        on_event(_event("build", "timing", detail=f"overlay: {out['linked']} functions linked to their text"))
+        if mismatches:
+            on_event(_event("build", "warn", detail="the overlay was not written as planned -- "
+                                                    + "; ".join(mismatches)))
+    status = f"error: {len(mismatches)} mismatches" if mismatches else overlay_store.COMPLETE
+    return status, [f"overlay {m}" for m in mismatches]
+
+
 def _record_counts(summary, **precompute) -> dict:
     """What the scan record keeps: rows written per label / rel type, persist's mismatches, and the
     precompute summaries."""
@@ -126,7 +160,8 @@ def build(repo_path: str, language: str | None = None,
           on_event: OnEvent | None = None, *,
           stream: bool = False, queue_size: int = 64,
           scan_id: str | None = None, mem_stats_path: str | None = None,
-          on_batch=None, profile: profiles.Profile | None = None) -> str:
+          on_batch=None, profile: profiles.Profile | None = None, overlay: bool = True,
+          incremental: bool = False) -> str:
     """Build `repo_path` into Orion's graph and return its scan_id. Clears then loads that scan.
 
     `language` pins the Joern frontend (jssrc/pythonsrc/gosrc/javasrc), overriding auto-detection;
@@ -153,7 +188,15 @@ def build(repo_path: str, language: str | None = None,
     `profile`, when given, is used instead of `profiles.select_profile(...)` for BOTH the taint-source
     model and the pathfind sink vocabulary (e.g. `profiles.with_lm_sinks(...)`); None keeps the
     auto-selected profile exactly as before. A non-default `profile` also gets its own scan_id (see
-    `scan_id_for`)."""
+    `scan_id_for`).
+
+    `overlay` adds the security overlay (graph/overlay.py) once persist and `on_batch` are both done. It
+    changes nothing persist wrote, and a failure is recorded on the scan instead of raised. False leaves
+    the scan without one, even when an earlier build of it had one.
+
+    `incremental` (stream builds only) parses just the files with no entry in the per-file segment cache
+    (graph/incremental.py) and falls back to a whole-repo parse when that is not safe. False, the default,
+    never touches the cache."""
     scan_id = scan_id or scan_id_for(repo_path, profile)
     frontend, display_language = joern_adapter.resolve_language(repo_path, language)
     if on_event is not None:
@@ -163,7 +206,33 @@ def build(repo_path: str, language: str | None = None,
     if profile is None:
         profile = profiles.select_profile(repo_path, display_language)
     t_build0 = time.monotonic()
-    if stream:
+    taint: dict = {}        # filled by either build: graph/taintflow.py's tables, for the overlay
+    # ---- incremental: parse only changed files (graph/incremental.py) ----
+    incremental_extra: dict = {}
+    if incremental and not stream and on_event is not None:
+        on_event(_event("build", "warn", detail="--incremental needs the streaming build; ignored with --no-stream"))
+    if stream and incremental:
+        import json
+        import shutil
+        import tempfile
+        from .graph import cache as segment_cache, incremental as incremental_build, stream_build
+        inc_work = tempfile.mkdtemp(prefix="orion_incremental_")
+        try:
+            (_, inc_stats), _ = _timed(
+                on_event, "segments (incremental)",
+                lambda: incremental_build.build_segments(repo_path, frontend, segment_cache.SegmentCache(), inc_work))
+            # resume=True with a segments.jsonl already in place: the consumer reads it, the producer never runs.
+            envelope, _ = _timed(
+                on_event, "consume (stream envelope)",
+                lambda: stream_build.build_envelope("", inc_work, profile, queue_size=queue_size, resume=True,
+                                                    mem_stats_path=mem_stats_path, taint_out=taint))
+        finally:
+            shutil.rmtree(inc_work, ignore_errors=True)
+        incremental_extra = {"incremental": json.dumps(inc_stats, sort_keys=True)}    # the record takes scalars
+        if on_event is not None:
+            on_event(_event("build", "timing", detail=f"incremental: {incremental_extra['incremental']}"))
+    # ---- end incremental ----
+    elif stream:
         import tempfile
         from pathlib import Path
         from .graph import stream_build
@@ -174,10 +243,10 @@ def build(repo_path: str, language: str | None = None,
         envelope, _ = _timed(
             on_event, "consume (stream envelope)",
             lambda: stream_build.build_envelope(str(cpg_bin), work, profile, queue_size=queue_size,
-                                                mem_stats_path=mem_stats_path))
+                                                mem_stats_path=mem_stats_path, taint_out=taint))
     else:
         envelope, _ = _timed(on_event, "parse+export (legacy)",
-                             lambda: joern_adapter.export_repo(repo_path, frontend, profile))
+                             lambda: joern_adapter.export_repo(repo_path, frontend, profile, taint_out=taint))
     dependencies = deps.parse_dependencies(repo_path)
     batch, _ = _timed(
         on_event, "normalize",
@@ -233,8 +302,18 @@ def build(repo_path: str, language: str | None = None,
         th.join()
     else:
         summary, _ = _timed(on_event, "persist", lambda: persist.persist(batch))
-    scans.mark_complete(scan_id, _record_counts(summary, reachability=reach, centrality=cent,
-                                                pathfind=flows))
+    try:
+        findings_store.relink(scan_id)      # findings outlive the nodes persist just replaced
+    except Exception as exc:  # noqa: BLE001 -- links are a convenience; the build goes on
+        if on_event is not None:
+            on_event(_event("build", "warn", detail=f"earlier findings were not linked to the new graph: {exc}"))
+    if taint.get("tables") is not None:
+        envelope["taint_tables"] = taint["tables"]      # an extra the overlay reads; `normalize` is already done
+    make_plan = (lambda: overlay_plan.build_plan(batch, envelope, profile, repo_path)) if overlay else None
+    overlay_status, overlay_mismatches = _write_overlay(scan_id, make_plan, on_event)
+    counts = _record_counts(summary, reachability=reach, centrality=cent, pathfind=flows)
+    counts["mismatches"] = counts["mismatches"] + overlay_mismatches
+    scans.mark_complete(scan_id, counts, overlay=overlay_status, **incremental_extra)
     if on_event is not None:
         warn = _persist_warning(summary)
         if warn is not None:

@@ -1,0 +1,29 @@
+{
+  "status": "draft",
+  "pattern": "sanitized",
+  "note": "The value reaches the shell command, but only after shlex.quote: the flow exists and sanitized should be true.",
+  "sources": [
+    {
+      "file": "app.py",
+      "line": 11,
+      "first_call_line": 11
+    }
+  ],
+  "sinks": [
+    {
+      "file": "app.py",
+      "line": 12,
+      "category": "code_exec"
+    }
+  ],
+  "flows": [
+    {
+      "source_line": 11,
+      "sink_line": 12,
+      "expect": "flow",
+      "sanitized": true,
+      "source_first_call_line": 11
+    }
+  ],
+  "entry_points": []
+}

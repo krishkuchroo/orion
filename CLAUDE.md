@@ -27,6 +27,48 @@ ambiguity warning landed this session. Validated beyond NodeGoat: a full PyGoat 
 confirmed 20 findings incl. 6 known-vuln deps, no framework-specific tuning. First commit to `main`
 this session (the earlier "nothing committed" rule lifted at Love Kush's request).
 
+## New day (2026-12-30)
+
+Spec: `docs/superpowers/specs/2026-12-30-new-day-design.md`. Plans:
+`docs/superpowers/plans/2026-12-30-new-day-*.md`. Rules for this work:
+
+- **Git:** branch, then pull request into `new-day`. Push only to remote `krish`, never `origin`. No
+  AI attribution in commits or pull requests.
+- **Additive only:** nothing existing is renamed, removed or re-ranked. Do not edit `NODE_KEY`,
+  `strategies.SCHEMA`, `verify._SCHEMA_BLOCK`, `orion/lm/schema_card.txt`,
+  `orion/lm/system_prompt.txt` or `orion/lm/prompter.py`.
+- **Same graph:** FLOWS_TO edges, the `CandidateFlow` set and `rank`, `Chunk` nodes and `get_schema`
+  output stay identical; `tests/test_schema_contract.py`, `tests/test_stream_build.py` (217 NodeGoat,
+  1075 PyGoat) and `tests/golden/` pass unmodified.
+- **Tests:** `./.venv/bin/python -m pytest -m "not slow" -q` is green before every commit. Live tests
+  run only through the `live_neo4j` / `live_neo4j_writes` guards in `tests/conftest.py`; never write
+  to Neo4j from an unguarded test.
+- **Safety:** repo text is untrusted (it reaches a model only through `orion.lm.format._s` or
+  `code_block`); API keys come from the environment only and are never logged or written to a run
+  folder; macOS and Linux only.
+
+**Taint layer (2026-12-31, `orion/graph/taintflow.py`).** A second set of flows beside the frozen ones, written by
+the overlay of every build (streaming and `--no-stream`): `reads_input` on the calls and parameters where input
+enters, `TAINTS` edges and `TaintFlow` nodes, and `taint_layer` on the Repo node. Besides request reads and entry
+parameters it starts "stored" flows at database, service and file reads (ranked last), ends flows at
+`obj[key] = v` in JavaScript (prototype pollution), follows fields, callbacks and returned values, and keeps the
+lines a value was on between two calls (`via_lines`, `path_lines`). The agent's `flows` and `flow` tools read it when a scan
+has it, else CandidateFlow. It never changes FLOWS_TO, CandidateFlow, `rank` or `get_schema`. What it does and what
+it still misses: `docs/notes/taint-layer-2026-12-31.md`. Measure the graph on real CVE fixes with
+`python -m bench.cvegraph.run` (dev pairs only; `bench/cvegraph/README.md`). The scratch Neo4j has 1.2 GB and dies
+on long runs of builds: restart it between batches. The quick proof that the frozen graph did not move (47 s,
+Joern and Neo4j): `pytest tests/test_graph_snapshot.py tests/test_schema_contract.py
+"tests/test_stream_build.py::test_stream_flows_parity" "tests/test_stream_build.py::test_stream_flows_parity_pygoat"`.
+
+**PR review (plan 4, branch `new-day-review`).** `orion review --base REF --head REF` builds both commits in
+temporary worktrees and compares the overlays (`orion/review/`); exit 0 / 3 (`--fail-on` kind found) / 1 (build
+or tool failure, no report written) / 2 (usage). `orion scan --incremental` and the review can parse only changed
+files through a per-file segment cache (`orion/graph/cache.py`, `incremental.py`, `~/.cache/orion/segments`),
+but per-file parsing is OFF for every language: `tests/test_incremental_parity.py` (slow, Joern) failed for
+`jssrc` and `pythonsrc` on 2026-12-30 (Joern resolves calls and types across files), so
+`incremental.PER_FILE_FRONTENDS` is empty and every build parses the whole repo. Do not add a language to it
+unless that test passes with no xfail for it: see `docs/notes/incremental-parity-2026-12-30.md`. CI files (`Dockerfile`, `action.yml`, `docs/ci/`) are untested.
+
 ## Open-weight study (branch `eval/open-weight-study`, started 2026-09-17)
 
 Design of record: `docs/superpowers/specs/2026-09-17-open-weight-eval-design.md`; implementation plan:

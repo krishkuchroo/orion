@@ -1,0 +1,60 @@
+/* Design tokens: one soft dark theme. Greys are lifted off black, accents are muted, corners are round.
+   Colour carries meaning only: a verdict, a role on a data-flow path, the one primary action. */
+:root {
+  color-scheme: dark;
+
+  --font: "Geist Variable", "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --text-s: 15px;      /* the floor: nothing on screen is smaller */
+  --text: 16px;
+  --text-l: 19px;
+  --text-xl: 28px;
+  --mono-size: 15px;
+
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 16px;
+  --s4: 24px;
+  --s5: 32px;
+  --s6: 48px;
+
+  --radius: 16px;
+  --radius-s: 10px;
+  --sidebar: 232px;
+
+  --bg: #1c1e23;
+  --surface: #24272e;
+  --sunken: #1f2127;
+  --raise: #2c3038;
+  --border: #333842;
+  --border-strong: #474d59;
+  --ink: #eceef2;
+  --ink-2: #c9ced7;
+  --muted: #a3aab7;
+  --accent: #74c7ba;
+  --accent-ink: #10302b;
+  --accent-soft: #273c3a;
+  --focus: #74c7ba;
+
+  --confirm: #f09a90;
+  --confirm-soft: #3b2b2c;
+  --unclear: #e4c07a;
+  --unclear-soft: #3a3427;
+  --reject: #b6bcc8;
+  --reject-soft: #2e323a;
+  --failed: #bcacf2;
+  --failed-soft: #322e45;
+  --ok: #8accaa;
+  --ok-soft: #273830;
+
+  /* roles on a data-flow path */
+  --source: #93b9ef;
+  --source-soft: #27313f;
+  --step: #bcacf2;
+  --step-soft: #322e45;
+
+  --mark: #3b2b2c;      /* the flagged line in a code window */
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 1px 2px rgba(0, 0, 0, 0.18);
+  --shadow-l: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 16px 36px -22px rgba(0, 0, 0, 0.55);
+}

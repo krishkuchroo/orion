@@ -275,7 +275,8 @@ class MlxModel:
         self.constrain = bool(constrain)
         self.sampling = _resolve_sampling(self.model_dir, temperature, top_p, top_k)
 
-        self.model, self.tokenizer = mlx_load(self.model_dir)
+        # Remote code OFF (mlx_lm's default is on): a model folder can come from a scanned repo.
+        self.model, self.tokenizer = mlx_load(self.model_dir, tokenizer_config={"trust_remote_code": False})
         self._mx = mx
         self._sampler = make_sampler(temp=self.sampling["temperature"], top_p=self.sampling["top_p"],
                                      top_k=self.sampling["top_k"])
@@ -388,23 +389,57 @@ class MlxModel:
 
     # -- generate ------------------------------------------------------------------------------
 
-    def _decode(self, suffix: list[int], processors) -> list[int]:
+    def _collect(self, steps, on_token=None, should_stop=None) -> list[int]:
+        """Drain `steps` (an iterator of `(token, _)`) until a stop token, the end, or `should_stop()`.
+
+        `on_token(text)` receives the reply as it grows: after each token the ids so far are decoded
+        and the new characters are passed on, holding back a trailing U+FFFD (a multi-byte character
+        still waiting for its next token). The stop token's own text is never emitted. A failing
+        callback propagates: the caller's `generate` resets the cache, as for any mid-decode failure.
+        """
+        gen: list[int] = []
+        emitted = 0
+        for token, _ in steps:
+            token = int(token)
+            gen.append(token)
+            if token in self.eos_ids:
+                break
+            if on_token is not None:
+                text = self.tokenizer.decode(gen)
+                stable = text[:-1] if text.endswith("\ufffd") else text
+                if len(stable) > emitted:
+                    on_token(stable[emitted:])
+                    emitted = len(stable)
+            if should_stop is not None and should_stop():
+                break
+        return gen
+
+    def _decode(self, suffix: list[int], processors, on_token=None, should_stop=None) -> list[int]:
         """Prefill `suffix` into the cache and sample until a stop token or `max_tokens`."""
         from mlx_lm.generate import generate_step, generation_stream, wired_limit
 
         mx = self._mx
-        gen: list[int] = []
         with wired_limit(self.model, [generation_stream]):
-            for token, _ in generate_step(mx.array(suffix), self.model, max_tokens=self.max_tokens,
-                                          sampler=self._sampler, logits_processors=processors,
-                                          prompt_cache=self._cache):
-                gen.append(token)
-                if token in self.eos_ids:
-                    break
+            gen = self._collect(generate_step(mx.array(suffix), self.model, max_tokens=self.max_tokens,
+                                              sampler=self._sampler, logits_processors=processors,
+                                              prompt_cache=self._cache), on_token, should_stop)
         mx.clear_cache()
         return gen
 
-    def generate(self, messages: list[dict], *, constrain: bool | None = None) -> GenResult:
+    def unload(self) -> None:
+        """Release the weights and the prompt cache (the UI frees the chat model before a scan).
+        The object is unusable afterwards; load a new one."""
+        self.model = None
+        self._cache, self._cache_tokens, self._last, self._last_stop_text = None, [], None, None
+        self._outlines_index = None
+        import gc
+        gc.collect()
+        self._mx.clear_cache()
+
+    def generate(self, messages: list[dict], *, constrain: bool | None = None, on_token=None,
+                 should_stop=None) -> GenResult:
+        """`on_token(text)` streams the reply as it is decoded and `should_stop()` (polled after each
+        token) cuts it short; both default to None, which is the unchanged blocking call."""
         constrain = self.constrain if constrain is None else bool(constrain)
         text = self.prompt_text(messages)
         toks, spliced = self._tokens_for(text)
@@ -415,7 +450,10 @@ class MlxModel:
         try:
             suffix, cached = self._prepare_cache(toks)
             processors = [self._action_processor()] if constrain else None
-            gen = self._decode(suffix, processors)
+            if on_token is None and should_stop is None:
+                gen = self._decode(suffix, processors)
+            else:
+                gen = self._decode(suffix, processors, on_token=on_token, should_stop=should_stop)
             # Every yielded token was fed back into the cache by generate_step (including the stop token).
             self._cache_tokens = toks + gen
             self._check_offsets(len(self._cache_tokens))
@@ -546,7 +584,8 @@ class LlamaCppModel:
             self._outlines_index = Index(_action_regex(), vocabulary)
         return LogitsProcessorList([OutlinesCoreLogitsProcessor(self._outlines_index, "numpy")])
 
-    def generate(self, messages: list[dict], *, constrain: bool | None = None) -> GenResult:
+    def generate(self, messages: list[dict], *, constrain: bool | None = None, on_token=None,
+                 should_stop=None) -> GenResult:
         constrain = self.constrain if constrain is None else bool(constrain)
         text = self.prompt_text(messages)
         toks, spliced = self._tokens_for(text)
@@ -570,6 +609,8 @@ class LlamaCppModel:
                 gen.append(int(token))
                 if token in self.eos_ids or len(gen) >= self.max_tokens:
                     break
+                if should_stop is not None and should_stop():
+                    break
         except Exception:
             self.reset_cache()
             raise
@@ -578,6 +619,8 @@ class LlamaCppModel:
         body = gen[:-1] if stopped else gen
         reply = llm.detokenize(body).decode("utf-8", "replace")
         self._last = (text, reply)
+        if on_token is not None and reply:
+            on_token(reply)   # this backend does not stream: the reply is delivered whole
         return GenResult(text=reply, prompt_tokens=n_prompt, completion_tokens=len(gen), cached_tokens=cached,
                          spliced=spliced)
 
