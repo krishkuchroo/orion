@@ -26,7 +26,9 @@ you can point Orion at any OpenAI-compatible endpoint instead.
    functions, entry points, routes and the guards in front of them, sources, sinks, sanitizers, and
    flows. A route is marked guarded or unguarded only when Orion recognises how it was registered;
    otherwise it says `unknown` instead of guessing. Protection applied to a whole router or class is
-   not seen yet, so treat "unguarded" as a lead to check, not a fact.
+   not seen yet, so treat "unguarded" as a lead to check, not a fact. Flows come in two layers: the
+   original candidate flows, which the `claude` and `lm` engines use and which are frozen, and a newer
+   taint layer that starts only where input is actually read and lists every call on the way.
 3. **Investigates.** A model works through the ranked flows and the unguarded routes. It can only read
    the graph and the source through read-only tools, so every claim has to cite something a tool
    actually showed.
@@ -88,13 +90,15 @@ Everything below was measured; nothing is estimated. The notes hold the commands
 | What | Result | Note |
 |---|---|---|
 | Claude engine on [`pensarai/apex`](https://github.com/pensarai/apex) (TypeScript, 160,814-node graph, code Orion had never seen) | 5 vulnerabilities confirmed, including a HIGH shell command injection, and one false positive correctly rejected | [`examples/`](examples/) |
-| Guard labelling, draft set across Express, Flask, Django and Spring | No route in the set is wrongly called guarded or unguarded; many are `unknown`. Left out of the set, and wrong today: protection applied to a whole router (`app.use(auth)`) or a whole Spring class is not seen, so those routes read unguarded. | `bench/guardbench/README.md` |
-| Flow benchmark, 21 draft cases in three languages | 5 of 21 pass on the strict rule; no data-flow case passes yet | `docs/notes/flowbench-2026-12-30.md` |
-| First `--engine agent` run, local 4-bit Qwen3.5-4B on a 16 GB laptop | Ran end to end in 19 min: 15 items, 11 leads, 6 confirmed. **The verdicts have not been checked for correctness.** | `docs/notes/agent-scan-2026-12-30.md` |
+| Guard labelling, draft set across Express, Flask, Django and Spring | No route in the set is wrongly called guarded or unguarded. Left out of the set, and wrong today: protection applied to a whole router (`app.use(auth)`), a whole Spring class or the Spring security configuration is not seen, so those routes read unguarded. | `bench/guardbench/README.md` |
+| Real CVE fixes, 21 repos never looked at while building (graph only, no model) | The taint layer has a flow through the fixed code in 10 of 21, the original flows in 8; median rank of that flow 12 against 66.5. In 9 of 21 neither layer reaches the fix. JavaScript is weakest (3 of 8). A small sample. | `bench/cvegraph/README.md` |
+| Flow benchmark, 21 small hand-written cases in three languages | 21 of 21 with the taint layer (5 of 21 before it). The layer was built against these cases, so this is a regression check, not evidence of accuracy. | `bench/flowbench/README.md` |
+| First `--engine agent` run, local 4-bit Qwen3.5-4B on a 16 GB laptop | Ran end to end in 19 min: 15 items, 11 leads, 6 confirmed. **The verdicts have not been checked for correctness**, and the run predates the taint layer. | `docs/notes/agent-scan-2026-12-30.md` |
 | Per-file (incremental) parsing | Switched off: it did not reproduce the whole-repo graph for JavaScript or Python. `orion review` and `--incremental` parse the whole repo. | `docs/notes/incremental-parity-2026-12-30.md` |
 | Review in CI (`Dockerfile`, `action.yml`, `docs/ci/`) | Written, never run on GitHub | `docs/ci/README.md` |
 
-Known gaps in the graph are listed in `docs/notes/new-day-graph-gaps.md`. How strong a small local
+Known gaps in the graph are listed in `docs/notes/new-day-graph-gaps.md` and
+`docs/notes/taint-layer-2026-12-31.md`. How strong a small local
 model is for unattended scans is an open question; the numbers above are the start of that answer.
 
 ## Orion-LM
@@ -153,7 +157,7 @@ orion/          the scanner: graph build and overlay (graph/), agent loop, tools
                 (agent/), chat and scan engine on that loop, PR review (review/), web server (ui/),
                 Claude agents and MCP tools, report, CLI, runtime stage (runtime/), Orion-LM (lm/)
 ui/             the web app's source (React); the built bundle ships in orion/ui/static/
-bench/          draft benchmarks: flow cases (flowbench/), guard cases (guardbench/)
+bench/          benchmarks: flow cases (flowbench/), guard cases (guardbench/), real CVE fixes (cvegraph/)
 train/          Orion-LM data and training: fix mining, splits, Stage 1 examples, balanced export
 eval/           the pre-registered evaluation harness: test set, arms, matching, scoring
 examples/       committed output of real scans
