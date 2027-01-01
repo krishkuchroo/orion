@@ -1,6 +1,6 @@
 {
-  "measured_on": "2026-12-31",
-  "orion_commit": "5fe76ab7b0274420d6f682aa70a9497cfcc55189",
+  "measured_on": "2027-01-01",
+  "orion_commit": "c6632ac019f6dafdb3b4a720e81d57c739d5cdad",
   "cases": {
     "js/direct": {
       "passed": true,

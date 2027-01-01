@@ -41,7 +41,58 @@ The summary turns them into five numbers per layer:
 A flow through the fix is evidence that the graph can show the bug. It is not a label: nobody has checked that
 the flow is the bug.
 
-## Measured on 2026-12-31
+## Measured on 2027-01-01 (current)
+
+After the second round of changes (`docs/notes/taint-layer-2026-12-31.md`): the key-write sink, stored sources,
+fields, returned values, callbacks, parameters of functions only tests call, typed objects, and the lines between
+two steps. Rows: `results/2027-01-01-batch*.jsonl`; ids: `results/*-ids.txt`.
+
+**Batch 4 is the only unseen one.** 24 pairs (8 per language, the smallest repos not used before), chosen before
+any result was seen and measured once, after the last change. Batches 1 to 3 were looked at while fixing; they
+show what changed, not how well it generalises.
+
+| | Batch 4, unseen (21 built) | | Batch 2, used (35 built) | | Batch 1, used (24 built) | | Batch 3, used (14 built) | |
+|---|---|---|---|---|---|---|---|---|
+| | Candidate | Taint | Candidate | Taint | Candidate | Taint | Candidate | Taint |
+| flow through fix | 8 (38%) | 10 (48%) | 17 (49%) | 18 (51%) | 14 (58%) | 20 (83%) | 8 (57%) | 6 (43%) |
+| on a fix line (a step, or a line between steps) | 8 | 10 (48%) | 17 | 21 (60%) | 14 | 21 (88%) | 8 | 7 (50%) |
+| gone on patched | 2 (10%) | 4 (19%) | 3 (9%) | 7 (20%) | 6 (25%) | 10 (42%) | 2 (14%) | 2 (14%) |
+| flows per scan, median | 193 | 163 | 124 | 10 | 47.5 | 10 | 228.5 | 35.5 |
+| best rank, median | 66.5 | 12 | 8 | 0 | 4 | 0 | 19 | 5 |
+| best rank in the top 10 | 1 | 4 | 10 | 15 | 9 | 17 | 3 | 5 |
+| flows in all scans | 4053 | 4782 | 5048 | 2599 | 2088 | 1324 | 2543 | 882 |
+| of them through a fix | 26 (0.6%) | 118 (2.5%) | 105 (2.1%) | 351 (13.5%) | 126 (6.0%) | 193 (14.6%) | 41 (1.6%) | 55 (6.2%) |
+
+Batch 3 is 14 JavaScript prototype-pollution fixes (CWE-1321), picked to test the key-write sink.
+
+Flow through fix by language (CandidateFlow, TaintFlow, of built):
+
+| | JavaScript | Python | Java |
+|---|---|---|---|
+| Batch 4, unseen | 4 and 3 of 8 | 2 and 4 of 7 | 2 and 3 of 6 |
+| Batch 2 | 9 and 5 of 15 | 5 and 6 of 8 | 3 and 7 of 12 |
+| Batch 1 | 6 and 10 of 12 | 5 and 6 of 6 | 3 and 4 of 6 |
+
+A flow through the fix in either layer: 12 of 21 (batch 4), 24 of 35, 20 of 24, 9 of 14.
+
+What the numbers say, and what they do not:
+
+- On unseen repos TaintFlow now reaches more fixes than CandidateFlow (10 against 8 of 21), tells the vulnerable
+  commit from the fixed one twice as often (4 against 2), and lists the right flow far higher (median rank 12
+  against 66.5). Twenty-one pairs is a small sample: a difference of two repos is not proof.
+- On large repos both layers list hundreds of flows (batch 4's Python repos hit TaintFlow's limit of 500), so
+  "flows per scan" is close there. What differs is where the right flow is in the list.
+- JavaScript is still the weakest language for TaintFlow (3 of 8 unseen, 5 of 15 in batch 2).
+- A flow through the fix in neither layer: 9 of 21 unseen pairs. Among the causes seen while fixing: a fix that
+  adds configuration is on no data path (XML parser flags), and a call on a type Joern could not resolve.
+- Not built or not checked: in batch 4, one pair's graph was too large for the 1.2 GB scratch database
+  (`build_failed`, the connection died) and two could not be prepared from their fix commit (not in the file);
+  in batch 2, one pair whose fix is the repo's first commit. The database was killed many times; every missing
+  pair was measured again alone after a restart.
+- The Java pairs were measured once more after the last change (one flow per tainted object). That rule touches
+  only sinks known by a type, which Joern's names give for Java alone, so the other rows are unchanged by it.
+
+## Measured on 2026-12-31 (the first version of the layer)
 
 Two batches of dev pairs, the smallest repos first, chosen before any result was seen. Batch 1 (24 pairs) was used
 to find and fix gaps. Batch 2 (36 pairs, other repos) was measured once, after the last change. Rows:

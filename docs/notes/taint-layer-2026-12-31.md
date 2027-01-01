@@ -80,7 +80,8 @@ A value that came into a function as an argument is not sent back to the functio
   names `__proto__`: it checks its keys, complete or not.
 - **A typed object that is tainted itself:** a sink known by the type its method belongs to counts when the object
   is tainted, not only an argument (`root.child(value).exists()` on a `FilePath`). A sink known by its name still
-  needs the value as an argument.
+  needs the value as an argument. A tainted object is one flow per function, the first call on it: without that,
+  every `file.getName()` and `file.exists()` was its own flow (233 in one Jenkins plugin).
 
 ## The lines between two steps
 

@@ -582,10 +582,11 @@ def _flow_uid(scan_id: str, source_uid: str, sink_uid: str) -> str:
 
 
 def _search(start: str, adjacency: dict, sinks: dict, blocked: frozenset,
-            on_object: frozenset = frozenset()) -> dict[str, list[str]]:
+            on_object: frozenset = frozenset(), by_object: set | None = None) -> dict[str, list[str]]:
     """sink uid -> the shortest path of uids to it from `start`, `start` included. A call in `blocked` is not
     walked through. A sink counts only when the value enters it as an argument, not as the receiver, unless it
-    is in `on_object`: a sink known by the type of the object (`file.exists()` on a `File` built from input)."""
+    is in `on_object`: a sink known by the type of the object (`file.exists()` on a `File` built from input).
+    `by_object` gets the sinks that were reached only that way."""
     parent: dict[str, str | None] = {start: None}
     dist: dict[str, int] = {start: 0}
     hit: dict[str, str] = {}
@@ -595,8 +596,14 @@ def _search(start: str, adjacency: dict, sinks: dict, blocked: frozenset,
         if dist[u] >= MAX_DEPTH or (u in blocked and u != start):
             continue
         for v, indexes in adjacency.get(u, ()):
-            if v in sinks and v not in hit and v != start and (v in on_object or any(i != 0 for i in indexes)):
-                hit[v] = u
+            as_argument = any(i != 0 for i in indexes)
+            if v in sinks and v != start and (as_argument or v in on_object):
+                if v not in hit:
+                    hit[v] = u
+                    if by_object is not None and not as_argument:
+                        by_object.add(v)
+                elif by_object is not None and as_argument:
+                    by_object.discard(v)
             if v not in dist and len(dist) < _MAX_VISITED:
                 dist[v], parent[v] = dist[u] + 1, u
                 queue.append(v)
@@ -733,7 +740,15 @@ def plan(scan_id: str, tables: dict, *, envelope: dict, uid_of: dict, param_uid,
                                                     s["uid"]))
     raw = []
     for s in order:
-        every = _search(s["uid"], adjacency, sinks, frozenset(), typed_sinks)
+        objects: set = set()
+        every = _search(s["uid"], adjacency, sinks, frozenset(), typed_sinks, objects)
+        # A tainted object is one finding per function, not one per method called on it: `file.getName()`,
+        # `file.exists()`, `file.getParent()` are the first of them.
+        first: dict = {}
+        for sink in sorted(objects, key=lambda u: pathfind.location_key(calls, u)):
+            first.setdefault((sinks[sink], method_of_call.get(sink)), sink)
+        for sink in objects - set(first.values()):
+            del every[sink]
         if not every:
             continue
         clean = _search(s["uid"], adjacency, sinks, sanitizers, typed_sinks)

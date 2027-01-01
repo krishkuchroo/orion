@@ -502,6 +502,27 @@ def test_a_sink_known_by_its_type_counts_when_the_object_is_tainted(tmp_path):
     assert [(f["sink_uid"], f["sink_category"]) for f in flows] == [(e.uid(exists), "path")]
 
 
+def test_a_tainted_object_is_one_flow_per_function_not_one_per_method_called_on_it(tmp_path):
+    e = Env()
+    e.method("A.show", "show", "A.java", line=1)
+    read = e.call("<operator>.fieldAccess", "req.query.icon", path="A.java", line=1)
+    full = "hudson.FilePath.{}:boolean()"
+    first = e.call("exists", "file.exists()", path="A.java", line=2, full=full.format("exists"))
+    e.call("getName", "file.getName()", path="A.java", line=3, full=full.format("getName"))
+    taken = e.call("child", "root.child(name)", path="A.java", line=4, full=full.format("child"))
+    tables = _tables({read: [(first, 0), (first + 1, 0), (taken, 1)]}, origins=[{"node": read, "kind": "read"}])
+    envelope = e.build()
+    batch = joern_adapter.normalize(envelope, SID)
+    calls = {p["uid"]: p for label, p in batch.nodes if label == "CpgCall"}
+    rows = overlay._call_props(calls, batch, profiles.role_vocab(profiles.GENERIC, tmp_path))
+    uid_of = {n["id"]: joern_adapter.call_uid(SID, n["props"]) for n in envelope["nodes"] if n["label"] == "CALL"}
+    out = taintflow.plan(SID, tables, envelope=envelope, uid_of=uid_of, param_uid=joern_adapter.param_uid,
+                         calls=calls, call_rows=rows, methods={}, method_of_call={u: "A.show" for u in calls},
+                         source_methods=set(), guard_of={}, typed_sinks=frozenset(calls))
+    # The object: only its first use. The call that takes the value as an argument: always.
+    assert sorted(f["sink_uid"] for f in out["flows"]) == sorted([e.uid(first), e.uid(taken)])
+
+
 def test_a_stored_source_starts_flows_ranked_after_the_others(tmp_path):
     """A database row or another service's answer is input too, but less surely the caller's."""
     e = Env()
